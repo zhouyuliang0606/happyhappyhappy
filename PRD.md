@@ -1,0 +1,505 @@
+# PRD：半黑盒上线前自测平台
+
+> 版本 v0.1 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+> 定位：**证据生产系统**，不是"AI 打洞工具"
+
+---
+
+## 1. 产品定位
+
+### 1.1 一句话
+
+输入一个 URL、一份 OpenAPI、两个测试账号，输出**每一条都能复现、能定级、能复测**的漏洞报告，并回答"这次发布我到底验了什么、没验什么"。
+
+### 1.2 它是什么
+
+| 是 | 说明 |
+|---|---|
+| 半黑盒 DAST | 白盒建面（OpenAPI/路由表/前端 bundle）+ 黑盒验证（真实 HTTP） |
+| 证据系统 | 每条结论挂原始 req/resp + hash + 工具版本 |
+| 覆盖率账本 | 能证明"OWASP 92 项覆盖了 78 项，缺哪 14 项" |
+| 门禁 | 可进 CI，Critical 未修则阻断发布 |
+
+### 1.3 它不是什么
+
+| 不是 | 理由 |
+|---|---|
+| 红队/打穿工具 | 不做 getshell、不做横向、不做持久化 |
+| AI 自由探索 | LLM 只占 20%，且只出"候选"不出"确认" |
+| 通用扫描器平台 | 只服务自己的 Web 应用，不做内网/AD/云 |
+| 越狱/破甲应用 | 不需要，且是产品化负资产 |
+
+---
+
+## 2. 目标用户与场景
+
+| 角色 | 场景 | 关注点 |
+|---|---|---|
+| 研发负责人 | 发版前跑一次，看有没有阻断项 | 报告能看懂，修复建议具体 |
+| 安全工程师 | 维护规则库、复核 inconclusive | 误报率低，规则可调 |
+| 测试/QA | 预发环境回归 | 能复测，能对比上一轮 |
+
+**不做的事**：不给外部客户自助扫描（第一版）。
+
+---
+
+## 3. 北极星指标
+
+| 指标 | 目标 | 测量方式 |
+|---|---|---|
+| **历史漏洞复现率** | ≥ 70% | 用过去 12 个月修过的 bug 做回归集 |
+| 误报率（进报告的） | < 5% | 人工复核抽样 |
+| 覆盖率（OWASP WSTG） | 首版 ≥ 60%，6 个月 ≥ 80% | 覆盖率账本 |
+| 单次全量耗时 | ≤ 10 分钟（200 接口） | 压测 |
+| inconclusive 占比 | < 25% | 报告统计 |
+
+> **北极星是"历史漏洞复现率"，不是"发现漏洞数"。** 发现数可以靠噪音堆，复现率只能靠规则质量。
+
+---
+
+## 4. 范围
+
+### 4.1 MVP 包含
+
+| 模块 | 内容 |
+|---|---|
+| W1 建面 | OpenAPI 解析、路由表 vs 前端调用差集（**影子接口**）、bundle 提取、指纹 |
+| W2 验证 | 权限矩阵（4 身份）、敏感信息（配置/泄露/密钥）、参数注入（SQLi/SSTI/命令/XXE）、IDOR 双账号差分、上传探针、CORS/JWT |
+| W3 推演 | finding 关系图、链枚举、链式定级、锚点抽样验证 |
+| 输出 | 报告（MD + JSON）、覆盖率账本、finding 复测脚本 |
+| 基建 | scope 闸门、限速、证据落盘、任务状态机 |
+
+### 4.2 MVP 不包含
+
+| 不做 | 原因 |
+|---|---|
+| C2 / 隧道 / webshell / 载荷托管 | 超出"验证"定位 |
+| 子域枚举 / 内网扫描 / AD 横向 | 目标是自己已知的 Web 应用 |
+| 真实攻击链（打穿） | 不可复现，无法进门禁 |
+| 破甲提示词 | 判定交给规则，不需要模型自由发挥 |
+| 自更新 / 卡密 / 设备绑定 | 内部产品 |
+| 多租户 / 计费 | 第一版不做产品化 |
+
+---
+
+## 5. 核心概念
+
+### 5.1 三档：按"影响面"划分（不是攻击力）
+
+| 档 | 定义 | 副作用 | 审批 |
+|---|---|---|---|
+| **R 只读** | GET/HEAD/OPTIONS，不改状态 | 零 | 免审 |
+| **P 探测** | 发构造请求验证缺陷（注入探针、越权差分、无害上传） | 一次性、可清理 | scope 内免审 |
+| **C 变更确认** | 必须造成一次真实变更才能确认（并发下单、重复领券） | 真实写 | 必须审 + 快照 + 立即回滚 |
+
+> C 档是"取样"，不是"攻击"。数量应极少（经验值 < 5 条检查项）。
+
+### 5.2 判定四级证据
+
+| 级别 | 形态 | 效力 |
+|---|---|---|
+| **E1 回显** | 响应含命令输出（`uid=33`） | confirmed |
+| **E2 带外** | 自建 OAST 收到回连 | confirmed |
+| **E3 时间** | 3/3 次一致延迟 | probable（不进 Critical） |
+| **E4 指纹** | 版本/配置特征匹配 | candidate（需人工） |
+
+**只有 E1/E2 进 Critical 门禁。**
+
+### 5.3 判定结果三态
+
+```
+confirmed     → 进报告、进门禁
+inconclusive  → 进人工队列，不计数、不门禁
+not_vuln      → 不记录（或仅统计用）
+```
+
+**规则判不了的一律 inconclusive，禁止硬判。**
+
+### 5.4 finding 状态机
+
+```
+candidate → verified → (fixed | risk_accepted | false_positive)
+                ↑                ↓
+                └──── retest ────┘
+```
+
+`risk_accepted` 必带到期日，到期自动重开。
+
+---
+
+## 6. 功能需求
+
+### 6.1 W1 建面
+
+| ID | 需求 | 验收 |
+|---|---|---|
+| F1.1 | 解析 OpenAPI 3.x / Swagger 2.0，产出 endpoint + 参数 + 类型 | 覆盖率与规范一致 |
+| F1.2 | 解析路由表，与前端调用集合求差集 → **影子接口** | 能列出"后端有、前端没调"的接口 |
+| F1.3 | 从 minified bundle 提取 URL/参数，**每条必须带 source{file,line,snippet}** | 无 source 的标 `inferred`，不进主图 |
+| F1.4 | 指纹：框架/中间件/版本 | 输出到 surface |
+| F1.5 | 与上一版 surface 求 diff → 变更面 | 供 W2 增量选择 |
+
+**约束**：LLM 只参与 F1.3（语义抽取），其余确定性实现。
+
+### 6.2 W2 验证
+
+| ID | 检查 | 档 | 说明 |
+|---|---|---|---|
+| F2.1 | 权限矩阵（匿名/用户A/用户B/管理员） | R | 每个接口 4 身份，产出矩阵表 |
+| F2.2 | 未授权访问判定 | R | 匿名 200 且响应含业务数据 → Critical |
+| F2.3 | 暴露面（`.git/.env/备份/Swagger/Actuator`） | R | 命中即 High |
+| F2.4 | 密钥扫描（JS/响应/错误页） | R | 规则参考 Gitleaks：regex + entropy + allowlist |
+| F2.5 | 安全配置（HSTS/CSP/Cookie 属性/CORS） | R | 默认低优先级 |
+| F2.6 | 参数注入：SQLi / SSTI / 命令 / XXE | P | 位置×方法×编码矩阵，零破坏 payload |
+| F2.7 | IDOR 双账号差分 | P | 必须用**标识画像**判归属，不能只看状态码 |
+| F2.8 | 上传探针 | P | 上传只做算术的探针文件，验证解析后立即删除 |
+| F2.9 | JWT 校验缺陷（alg=none/弱密钥/未验签） | P | 不发破坏性请求 |
+| F2.10 | 业务逻辑基础项（金额/状态机/ID 可预测） | P/C | 默认 P，需 C 的单独申请 |
+
+**每个检查的产出统一**：`{check_id, endpoint, verdict, evidence_ref[], severity}`
+
+### 6.3 W3 推演
+
+| ID | 需求 | 说明 |
+|---|---|---|
+| F3.1 | finding 关系边：`provides_access / provides_data / elevates_priv / bypasses_protection` | LLM 出候选边，人审后入库 |
+| F3.2 | 图枚举所有可达路径 → 候选链 | 规则引擎，非 LLM |
+| F3.3 | 链式定级：`severity = f(证据强度, 影响面, 可达性)` | 三系数相乘，可解释 |
+| F3.4 | 锚点抽样：top 5 每条验 1 个锚点（1–2 请求） | 抽样，非单链 |
+| F3.5 | 假设推翻记录 | "推了但不成立"要留痕，避免重复推 |
+
+### 6.4 输出
+
+| ID | 产物 | 形态 |
+|---|---|---|
+| F4.1 | 面向研发报告 | Markdown，每条含 PoC 请求 + 修复建议 |
+| F4.2 | 面向 CI | JSON，`{severity, count, blocking}` |
+| F4.3 | 覆盖率账本 | "应测 N 项 / 已测 M 项 / 缺 K 项（列名）" |
+| F4.4 | 复测脚本 | 每条 finding 一个可重放脚本 |
+| F4.5 | run 目录 | `runs/<run_id>/`，git 可管理 |
+
+---
+
+## 7. 非功能需求
+
+| 类别 | 要求 |
+|---|---|
+| **可复现** | 同输入同输出（允许 LLM 参与的仅 F1.3 与 F3.1，且产出落库后固化） |
+| **可审计** | 每次工具调用写 decision 记录（谁、对什么、做了啥、为什么允许） |
+| **证据完整** | 请求/响应 100% 落盘 + sha256 + 工具名/版本/二进制 hash |
+| **限速** | 全局 / 单目标 / 单 endpoint 三级令牌桶 |
+| **熔断** | 5xx 突增、WAF 429、封禁文案、响应时间劣化 3× → 立即停并冷却 |
+| **性能** | 200 接口全量 ≤ 10 分钟；变更面 ≤ 2 分钟 |
+| **安全** | 密钥加密存储；报告脱敏（Cookie/Token/手机号） |
+| **可中断** | 任一 stage 完成写 state，断点续跑 |
+
+---
+
+## 8. 数据模型（14 张表）
+
+```sql
+project(id, name, env, created_at)
+
+asset(id, project_id, kind[host|url|regex|cidr], value, allow_methods,
+      deny_paths, authorized_by, expires_at, note)
+
+scope_rule(id, asset_id, effect[allow|deny], pattern, priority)  -- deny 优先
+
+action_catalog(id, name, tier[R|P|C], effect[read|probe|write], timeout_s,
+               rate_limit, tool, version_pin)
+
+run(id, project_id, tier, status, baseline_run_id, snapshot_id,
+    approval_by, started_at, finished_at, state_path)
+
+decision(id, run_id, action, target, verdict, reason, ts)  -- 闸门裁决日志
+
+evidence(id, run_id, req_raw, resp_raw, req_sha256, resp_sha256,
+         tool, tool_version, tool_sha256, ts)
+
+finding(id, run_id, check_id, endpoint, param, verdict, severity,
+        evidence_ids[], dup_key, status, risk_accepted_until, owner)
+
+finding_relation(id, from_finding, to_finding, relation,
+                 source[llm|human], confirmed_by, ts)
+
+chain(id, finding_ids[], severity_before, severity_after,
+      anchor_check, status[confirmed|rejected|pending])
+
+surface_node(id, project_id, kind[asset|endpoint|param|field], ref,
+             source_file, source_line, source_snippet, confidence)
+
+surface_edge(id, from_node, to_node, kind[calls|flows_to|returns])
+
+coverage(id, run_id, item_id, category, status[tested|skipped|missing], reason)
+
+retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
+```
+
+**约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可演进。
+
+---
+
+## 9. 架构
+
+```
+                    ┌──────────────┐
+  输入 ────────────►│  W1 建面      │ → surface_node / surface_edge
+  URL/OpenAPI/      │  + 影子接口   │
+  路由表/账号        └──────────────┘
+                           │ 变更面 diff
+                           ▼
+                    ┌──────────────┐
+                    │  W2 验证      │ → finding + evidence
+                    │  闸门/限速/熔断│   （判定=规则，LLM只出候选）
+                    └──────────────┘
+                           │
+                           ▼
+                    ┌──────────────┐
+                    │  W3 推演      │ → chain + 定级 + 锚点抽样
+                    └──────────────┘
+                           │
+                           ▼
+              报告(md) / CI(json) / 覆盖率账本 / 复测脚本
+```
+
+### 技术选型
+
+| 项 | 选择 | 理由 |
+|---|---|---|
+| 语言 | Go 或 Python（待定） | Go 单二进制易部署；Python 生态适配快 |
+| 存储 | Postgres（正式）/ 文件（第一版） | 第一版 `runs/<id>/state.json` |
+| 队列 | Postgres `SKIP LOCKED` | 够用到几千任务/天，不引 Temporal |
+| 前端 | 单页 + 报告页 | 不做富交互 |
+| agent | 现成 coding agent + skill 形态 | 自建运行时无收益 |
+| 工具 | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | 6 个封顶 |
+
+### Agent 边界（20/80）
+
+| 位置 | 用 LLM | 输出 |
+|---|---|---|
+| F1.3 bundle 抽接口 | ✓ | 候选 + source（必须） |
+| F3.1 finding 关系边 | ✓ | 候选边 + reason |
+| 报告措辞 | ✓ | 自然语言段落 |
+| **其余全部** | ✗ | 确定性代码 |
+
+---
+
+## 10. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| 规则覆盖不足（测不到未知类别） | 每季度人工/agent 抽检 10 个关键接口，新类别沉淀为规则 |
+| LLM 编造接口污染图 | 强制 source，无 source 不进主图 |
+| 误报压不住 | inconclusive 兜底 + 一致性复验（3 变体 × 2 次）+ 人工队列 |
+| 滑向白盒（变成静态审计） | 铁律：代码只用于建面/生成假设，报告每条结论必须有 HTTP 证据 |
+| 触发 WAF 被封 | 限速 + 熔断 + RCE 类只在预发跑 |
+| 规则库维护成本 | 规则 YAML 化 + 覆盖率账本驱动优先级 |
+
+---
+
+## 11. 里程碑（3 周）
+
+| 周 | 交付 | 验收 |
+|---|---|---|
+| **W1 D1** | 三个薄层：scope / throttle / evidence | 请求走完，磁盘有 req/resp/hash |
+| **W1 D2** | F1.1 + F1.2（OpenAPI + 影子接口） | `surface.json` 每条带 source |
+| **W1 D3** | F2.1 + F2.2（权限矩阵 + 未授权） | 出矩阵表，标出所有"匿名 200" |
+| **W1 D4** | F2.3 + F2.4（暴露面 + 密钥） | 两个 hits.json |
+| **W1 D5** | F4.1 + F4.2（报告出口） | 一份 md + 一份 json |
+| **W2** | F2.6/F2.7/F2.8（注入/IDOR/上传）+ F2.5/F2.9 | 6 类检查跑通 |
+| **W3** | F3.x（推演）+ F4.3（覆盖率账本）+ F4.4（复测） | 出 3 条确认链 + 账本 |
+
+> **D5 的报告出口不是最后做，是第一周必须做**——先定数据模型，再填检测，否则返工。
+
+---
+
+## 12. 验收标准（五条）
+
+1. 新人拿到域名 + OpenAPI + 两个账号，**不改代码**能跑完一轮；
+2. 每条 finding 能一键复现，复现不了的自动进 inconclusive；
+3. 同一目标连跑三次，finding 数量差异 < 10%；
+4. 有人要求测 scope 外目标，系统**拒绝**并提示去台账加授权；
+5. 预发部署后 10 分钟内出增量报告，Critical 命中阻断发布。
+
+**外加一条（最重要）**：
+
+6. 用过去 12 个月修过的 bug 做回归，**复现率 ≥ 70%**。
+
+---
+
+## 附录 A：从 ARTEX 提取的可复用资产
+
+> 来源：`ARTEX-0.4.8-linux-x64`（Go 1.27，静态链接）。静态拆解，未执行。
+> 以下为**规格级**提取，不含代码。
+
+### A.1 规模基线（用于校准工作量，不作为目标）
+
+| 指标 | 数值 |
+|---|---|
+| 二进制 | 45.9 MB，ELF x86-64，stripped |
+| 函数总数 | 32,865（`.text` 15.7 MB） |
+| 自家模块 | 5,682 函数 / 4.8 MB / 367 个 `.go` |
+| 内部包 | 31 个 |
+| HTTP 路由 | 214 条（带 method） |
+| 数据库表 | ~110（去噪后约 85） |
+| struct json tag | 1,421 |
+| DTO 类型名 | 591 |
+
+> 换算：整套约 25–35 万行 Go。本项目目标 8–12k 行。
+
+### A.2 包结构与取舍
+
+| ARTEX 包 | 文件数 | 取舍 | 说明 |
+|---|---|---|---|
+| `server` | 142 | **不抄** | 围绕 agent 编排，80% 不可复用 |
+| `db` | 76 | 借 schema 思路 | 表太多，需收敛 |
+| `agent` | 43 | 不抄 | 11 角色多 agent，本项目只要 20% LLM |
+| `notify` | 15 | 后置 | 多渠道通知，第一版只要 webhook |
+| `licensing` | 8 | **不要** | 卡密/反调试/设备绑定 |
+| `guard` | 7 | **重点借鉴** | scope/roe/egress/ban/tarpit 语义 |
+| `tunnel` / `c2` / `stage` / `session` | 7+4+1+6 | **不要** | 打穿类能力 |
+| `intercept` | 6 | 借状态机 | pending/approval 模型 = 审批流 |
+| `report` | 4 | 借鉴结构 | 报告组织方式 |
+| `evidence` | 1 | **重点借鉴** | 证据落盘思路 |
+| `selfupdate` | 3 | **不要** | 无签名校验，高危 |
+| `honeydetect` | 1 | 不要 | 打自己靶场不需要 |
+| `kb` | 6 | 不要 | 707 MB 真实世界数据，法务风险 |
+
+### A.3 guard 的语义（值得照抄的部分）
+
+| 机制 | 语义 | 落到本项目 |
+|---|---|---|
+| Scope matcher | host / CIDR / regex 三类规则，deny 优先 | `scope_rule` 表 |
+| RoE mode | off / warn / block 三态 | 本项目固定 `block` |
+| Egress guard | 内网地址禁拨（`blockInternalDial`） | SSRF 检查必须实现 |
+| Ban detection | 识别封禁文案/状态码 | 熔断器输入 |
+| Tarpit budget | 触发限速后的延迟预算 | `throttle` 退避策略 |
+
+### A.4 默认配置里的坑（反面教材）
+
+| 坑 | 教训 |
+|---|---|
+| `roe_enforcement='off'` 默认 | 闸门必须默认 deny，不能默认放行 |
+| 13 条拦截规则 action=`allow`（只提醒） | 规则默认值必须是拦截，不是提示 |
+| `armor_enabled=false` 但启动脚本等 `true` | 状态标记要与实际值一致，否则每次启动重跑覆盖用户设置 |
+| 出厂 `config.json` 带固定 DB 密码 | 严禁出厂固定凭据 |
+| 自更新只校验同源 `.sha256` | 任何更新必须签名校验 |
+| 破甲 4 套提示词随包落库 | 判定交给规则，不做提示注入 |
+
+### A.5 工具取舍
+
+| 留（6） | 用途 |
+|---|---|
+| httpx | 批量探测 + 指纹 |
+| nuclei | 模板检查（只跑自写 + 精选官方 2–3k） |
+| trivy / osv-scanner | 依赖 CVE |
+| playwright | 渲染 + 登录态 + 双账号差分 |
+| ffuf | 目录/API 路径枚举（小字典） |
+| 自建 OAST | 盲注 / SSRF 带外 |
+
+| 砍 | 原因 |
+|---|---|
+| fscan / gogo / naabu | 内网扫描 |
+| subfinder / dnsx / ksubdomain | 子域枚举 |
+| katana / gospider | 用 playwright 替代 |
+| chisel / frp / ligolo / suo5 | 隧道 |
+| 冰蝎 / 哥斯拉 | webshell |
+| netexec / impacket / pypykatz | AD 横向 |
+| sqlmap（第一版） | 噪音大，先自写报错/布尔探测 |
+
+---
+
+## 附录 B：规则库 v0（20 条）
+
+| # | 规则 ID | 类别 | 档 | 证据级 | 优先级 |
+|---|---|---|---|---|---|
+| 1 | `hdr.missing.hsts` | 配置 | R | — | P2 |
+| 2 | `hdr.missing.csp` | 配置 | R | — | P2 |
+| 3 | `cookie.missing.secure` | 配置 | R | — | P2 |
+| 4 | `cookie.missing.httponly` | 配置 | R | — | P2 |
+| 5 | `cors.wildcard.credentialed` | 配置 | R | — | P1 |
+| 6 | `exposure.git` | 泄露 | R | E1 | P0 |
+| 7 | `exposure.env` | 泄露 | R | E1 | P0 |
+| 8 | `exposure.backup` | 泄露 | R | E1 | P1 |
+| 9 | `exposure.swagger` | 泄露 | R | E1 | P1 |
+| 10 | `exposure.actuator` | 泄露 | R | E1 | P0 |
+| 11 | `secret.js.apikey` | 密钥 | R | E1 | P0 |
+| 12 | `secret.error.stacktrace` | 泄露 | R | E1 | P2 |
+| 13 | `authz.anonymous.access` | 未授权 | R | E1 | P0 |
+| 14 | `authz.role.escalation` | 越权 | P | E1 | P0 |
+| 15 | `idor.read.cross_tenant` | 越权 | P | E1 | P0 |
+| 16 | `sqli.error.based` | 注入 | P | E1 | P0 |
+| 17 | `sqli.boolean.blind` | 注入 | P | E3 | P1 |
+| 18 | `ssti.reflected` | 注入 | P | E1 | P0 |
+| 19 | `cmdi.reflected` | 注入 | P | E1 | P0 |
+| 20 | `xxe.file.read` | 注入 | P | E1 | P1 |
+
+> P0 = 首版必做；P1 = 第二周；P2 = 第三周。
+
+---
+
+## 附录 C：判定规则示例
+
+### C.1 IDOR（最有代表性）
+
+```yaml
+id: idor.read.cross_tenant
+tier: P
+requires: [two_accounts, id_profile]
+precondition:
+  - endpoint 含 id 类参数
+  - 账号 A / B 属于不同租户
+execute:
+  - A 请求 A 的资源 → resp_a（期望 200）
+  - A 请求 B 的资源 → resp_b
+variants:
+  methods: [GET, PUT, PATCH, DELETE]
+judge:
+  confirmed: resp_b.status == 200 AND contains(resp_b.body, id_profile_b.phone_tail)
+  vulnerable_soft: resp_b.status == 200 AND similarity(resp_a, resp_b) > 0.8
+  not_vuln: resp_b.status in (401, 403, 404)
+  inconclusive: 其他
+note: |
+  返回 200 但 body 为空对象 / 错误页时判 inconclusive，不要判 confirmed。
+  这是最常见的误报来源。必须用标识画像（手机尾号/租户 ID）判归属，
+  不能只看状态码。
+```
+
+### C.2 命令注入
+
+```yaml
+id: cmdi.reflected
+tier: P
+execute:
+  payloads: [";id", "|id", "$(id)", "`id`", "&&id", "%0aid"]
+  positions: [query, body, header, path]
+variants: 6 × 4 = 24
+judge:
+  confirmed: match(resp.body, /uid=\d+\(\w+\)\s+gid=\d+/)
+  confirmed_bt: oast.hit(token)          # 盲注走带外
+  not_vuln: resp.status in (403,404) AND no_oast_hit
+  inconclusive: 其他
+constraints:
+  allowed_commands: [id, whoami, hostname, "echo <rand>"]
+  no_file_write: true
+  no_reverse_shell: true
+  oast_token: one_time
+```
+
+---
+
+## 附录 D：与 ARTEX 的差异对照
+
+| 维度 | ARTEX 0.4.8 | 本项目 |
+|---|---|---|
+| 目标 | 打穿 | 证明存在 |
+| 判定 | LLM 现场判断 | 规则引擎 |
+| 可复现 | 否 | 是 |
+| Agent 占比 | 80% | 20% |
+| 工具数 | 60+ | 6 |
+| 破甲 | 4 套提示词 | 不用 |
+| 定级 | agent 判断 | 三系数公式 |
+| 误报治理 | verifier + retester 双 agent | inconclusive + 一致性复验 + 人工队列 |
+| 知识库 | 707 MB（含真实第三方数据） | 自建规则库 |
+| 更新 | 无签名自更新 | 正常 CI 部署 |
+| 授权 | 卡密 + 设备绑定 + 反调试 | 无 |
