@@ -1,6 +1,10 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v0.2 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+> 版本 v0.3 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+>
+> **v0.3 变更**（引入双 profile：自测 + 面向白帽）：
+> 新增 §5.5 Profile、§6.5 可提交性评分、§6.6 提交稿生成；§3 北极星改为双 profile 双指标；
+> §4 范围按 profile 拆分；§8 加 3 个字段；§10 加 2 条风险。**内核（面/规则/证据/去重/图）不变。**
 >
 > **v0.2 变更**（吸收 ARTEX skill 层的工程规范，来源：68 个 skill / 493 个 SKILL.md 的实测结构）：
 > 新增 §13 Skill 层设计、§14 门禁（Gate）定义；§11 里程碑加"完成定义"列；§12 验收标准改为 checklist。
@@ -57,7 +61,17 @@
 | 单次全量耗时 | ≤ 10 分钟（200 接口） | 压测 |
 | inconclusive 占比 | < 25% | 报告统计 |
 
-> **北极星是"历史漏洞复现率"，不是"发现漏洞数"。** 发现数可以靠噪音堆，复现率只能靠规则质量。
+### 3.1 双 profile 双指标
+
+| profile | 用户 | 北极星 | 测量 |
+|---|---|---|---|
+| **selfcheck**（自测） | 研发 | **历史漏洞复现率 ≥ 70%** | 用过去 12 个月的 bug 做回归集 |
+| **bounty**（面向白帽） | 白帽 | **提交通过率 ≥ 60%** | 已提交报告中未被判误报/重复的比例 |
+
+> **selfcheck 追"覆盖"**：证明某类洞不存在 → 指标是复现率、覆盖率。
+> **bounty 追"可提交"**：找到能换赏金的洞 → 指标是提交通过率、误报率。
+>
+> **共性：两者都不以"发现数"为北极星。** 发现数可以靠噪音堆，复现率和通过率只能靠规则质量和降噪。
 
 ---
 
@@ -72,6 +86,7 @@
 | W3 推演 | finding 关系图、链枚举、链式定级、锚点抽样验证 |
 | 输出 | 报告（MD + JSON）、覆盖率账本、finding 复测脚本 |
 | 基建 | scope 闸门、限速、证据落盘、任务状态机 |
+| **Profile** | **selfcheck（自测）与 bounty（面向白帽）两套默认参数，共用同一内核**（见 §5.5） |
 
 ### 4.2 MVP 不包含
 
@@ -129,6 +144,34 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 
 `risk_accepted` 必带到期日，到期自动重开。
 
+### 5.5 Profile（v0.3 新增）
+
+一套内核，两个 profile。**差异只在三处**：默认参数、评分口径、报告格式。
+
+```
+                    ┌─────────────────────────┐
+  profile=selfcheck ─┤                         ├─→ 修复清单（给研发）
+  profile=bounty    ─┤   共用内核（80%）        ├─→ 提交稿（给白帽/H1）
+                    └─────────────────────────┘
+```
+
+**共用**：surface 图 / 规则引擎 / 证据层 / finding 模型 / 去重 / 攻击图 / 闸门 / 证伪。
+
+| 参数 | selfcheck | bounty |
+|---|---|---|
+| 默认档位 | R + P | R + P（**drill 仅限自有环境**） |
+| 速率上限 | 10 rps | 2 rps |
+| 需要测试账号 | **必须**（否则越权类全废） | 可选（没有就跳过 IDOR） |
+| 规则执行策略 | **全跑**（覆盖率账本要对账） | 按 ROI 排序，跑 Top 30 |
+| 噪音阈值 | confirmed 即出 | confirmed **且** submittable ≥ 60 |
+| 去重粒度 | 同轮合并 | **跨轮 + 跨目标**归一 |
+| 复核策略 | inconclusive 进人工队列 | **verifier 强制全跑**（误报毁信誉） |
+| 输出主文件 | `findings.json`（给 CI） | `submission.md`（直接贴 H1/补天） |
+| 分组方式 | 按接口（研发按模块修） | 按漏洞类型 + 价值（分批交） |
+| 覆盖率账本 | **核心产出** | 参考项，不展示 |
+
+> **关键约束：bounty profile 下必须校验授权凭证**（授权书编号 / 范围 / 有效期），无凭证拒绝启动。这不是合规姿态，是功能需求——平台被用于未授权目标时，平台方担责。
+
 ---
 
 ## 6. 功能需求
@@ -182,6 +225,45 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 | F4.4 | 复测脚本 | 每条 finding 一个可重放脚本 |
 | F4.5 | run 目录 | `runs/<run_id>/`，git 可管理 |
 
+### 6.5 可提交性评分（v0.3 新增，仅 bounty）
+
+白帽真正需要的判断是"**这条值不值得今天交**"，不是"这是什么 CVE"。
+
+```
+submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
+
+证据强度  E1=1.0 | E2=0.9 | E3=0.4 | E4=0.1
+影响面    PII/资金=1.0 | 业务数据=0.6 | 公开数据=0.2
+可达性    匿名=1.0 | 普通用户=0.8 | 管理员=0.3
+新颖度    不在公开模板/CVE 库=1.0 | 在=0.4
+```
+
+| 分数 | 处理 |
+|---|---|
+| ≥ 80 | 立即出提交稿，排最前 |
+| 60–79 | 出提交稿 |
+| 40–59 | 进待验证队列，不直接出 |
+| < 40 | 只进内部记录，不出提交稿 |
+
+**新颖度这一项是 bounty 特有**——能搜到公开 POC 的洞，赏金低、常被判重复。判定方法：拿 `(vuln_class, product, version)` 去 nuclei 模板库 + CVE 索引里查。
+
+### 6.6 提交稿生成（v0.3 新增，仅 bounty）
+
+| 目标平台 | 格式要求 | 产物 |
+|---|---|---|
+| HackerOne | Title / Severity(CVSS 3.1) / Weakness(CWE) / Steps to Reproduce / Impact / Remediation | `submission-h1.md` |
+| 补天 / 漏洞盒子 | 漏洞名称 / 等级 / 复现步骤 / 影响 / 修复建议 | `submission-butian.md` |
+| 内部 SRC | 按自家模板 | 可配模板 |
+
+**每条提交稿必须含：**
+
+- [ ] 完整可复现步骤（含请求/响应原文，脱敏）
+- [ ] CVSS 3.1 向量串 + 分数
+- [ ] CWE 编号
+- [ ] 影响面描述（一句话，不带"可能"）
+- [ ] 修复建议（具体到代码层）
+- [ ] 去重声明（"未在公开库检索到同类"）
+
 ---
 
 ## 7. 非功能需求
@@ -213,7 +295,8 @@ action_catalog(id, name, tier[R|P|C], effect[read|probe|write], timeout_s,
                rate_limit, tool, version_pin)
 
 run(id, project_id, tier, status, baseline_run_id, snapshot_id,
-    approval_by, started_at, finished_at, state_path)
+    approval_by, started_at, finished_at, state_path,
+    profile)                              -- v0.3: 'selfcheck' | 'bounty'
 
 decision(id, run_id, action, target, verdict, reason, ts)  -- 闸门裁决日志
 
@@ -221,7 +304,10 @@ evidence(id, run_id, req_raw, resp_raw, req_sha256, resp_sha256,
          tool, tool_version, tool_sha256, ts)
 
 finding(id, run_id, check_id, endpoint, param, verdict, severity,
-        evidence_ids[], dup_key, status, risk_accepted_until, owner)
+        evidence_ids[], dup_key, status, risk_accepted_until, owner,
+        submittable,                      -- v0.3: 0-100，bounty 下必填
+        dup_risk,                         -- v0.3: low|medium|high，判"可能被判重复"
+        cvss)                             -- v0.3: CVSS 3.1 向量串，出提交稿用
 
 finding_relation(id, from_finding, to_finding, relation,
                  source[llm|human], confirmed_by, ts)
@@ -297,6 +383,8 @@ retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
 | 误报压不住 | inconclusive 兜底 + 一致性复验（3 变体 × 2 次）+ 人工队列 |
 | 滑向白盒（变成静态审计） | 铁律：代码只用于建面/生成假设，报告每条结论必须有 HTTP 证据 |
 | 触发 WAF 被封 | 限速 + 熔断 + RCE 类只在预发跑 |
+| **误报毁信誉**（bounty 特有） | verifier 强制全跑 + submittable ≥60 才出 + 自动查是否已在公开模板库 |
+| **越权使用**（拿平台打未授权目标） | scope 台账必须带授权凭证字段（授权书编号/范围/有效期），bounty 模式强制校验，无凭证拒绝启动 |
 | 规则库维护成本 | 规则 YAML 化 + 覆盖率账本驱动优先级 |
 
 ---
@@ -349,6 +437,99 @@ retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
 
 - [ ] 用过去 12 个月修过的 bug 做回归，**复现率 ≥ 70%**
 - [ ] 若 < 30%，说明规则太浅，重做判定规则而不是加功能
+
+---
+
+## 13. Skill 层设计（v0.2 新增）
+
+> 结构模式来自对 ARTEX 68 个 skill / 493 个 SKILL.md 的实测观察。详见 `Skill编写规范.md`。
+
+### 13.1 三层结构
+
+```
+skills/<name>/
+  SKILL.md      ← 索引 + 边界 + 完成定义 + 门禁（≤400 行，每次进上下文）
+  refs/         ← 决策链，一个场景一个文件（按需读，不进上下文）
+  scripts/      ← 参考模板（禁止直接跑，复制到 OUTDIR 改后运行）
+```
+
+**核心原则：SKILL.md 不放具体 payload，只放"什么情况读哪个 ref"。** 这是把 4000 行压进 400 行的唯一办法。
+
+### 13.2 七个 skill
+
+| skill | 覆盖 | refs 内容 |
+|---|---|---|
+| `01-recon-surface` | W1 建面 | 静态提取 / 运行时抓取 / 影子接口 / 参数合并 |
+| `02-authz-matrix` | 权限矩阵 | 匿名访问 / 角色越权 / 权限树还原 |
+| `03-exposure-scan` | 暴露面 | `.git` / `.env` / 备份 / Actuator / Swagger |
+| `04-secret-scan` | 密钥 | JS / 响应 / 错误页 / 配置文件 |
+| `05-param-probe` | 参数注入 | SQLi / SSTI / 命令 / XXE / 隐藏参数 |
+| `06-idor-diff` | 越权差分 | 归属判定 / 批量性 / 标识画像 |
+| `07-chain-report` | 链推演 | 关系边 / 路径枚举 / 定级 / 报告 |
+
+### 13.3 SKILL.md 必备章节
+
+```markdown
+# <名字>（一句话定位）
+## 边界与禁止（Agent 必读 · 违反即越界）   ← 放最前面
+## 两层模型 + 运行模式
+## 完成定义                              ← checklist，可逐项打勾
+## 脚本与门禁                             ← 何时必须跑什么、跑前改什么
+## 工具与输出约束                          ← 上下文/输出量的硬限制
+## 执行路线图（Phase 0..N）
+## 附加资源（指向 refs/）
+```
+
+### 13.4 决策链写法（refs 的灵魂）
+
+**不写成教程式步骤，写成"当 X 情况出现时，接下来怎么判断"：**
+
+```markdown
+### 情形：参数疑似可控，先判它到底注不注得动
+- 判据：看到什么信号
+- 动作：下一步做什么（≤3 步）
+- 结论：confirmed / not_vuln / inconclusive
+- 证据要求：必须留下什么
+```
+
+每个情形必须有**结论**和**证据要求**。没有结论 → agent 无限试探；没有证据要求 → 给出无法复现的判断。
+
+### 13.5 上下文纪律（作为强制 NFR）
+
+| 约束 | 说明 |
+|---|---|
+| 大文件 | >100KB 的 `index-*.js` **禁止** Read/grep 进上下文，用脚本批处理 |
+| grep 输出 | 必须 `\| head -20`，对话只保留 path 摘要 |
+| 校验 | 用 `wc -l` / `ls \| wc -l`，禁止 Read 整个目录 |
+| 中间产物 | 一律写 `runs/<id>/<stage>/`，不贴进对话 |
+
+**没有这一节，agent 跑一个大 bundle 就把上下文烧穿了。**
+
+---
+
+## 14. 门禁（Gate）定义（v0.2 新增）
+
+门禁是"不满足就不许进下一阶段"的硬检查。四个：
+
+| 门禁 | 触发点 | 检查项 | 不通过时 |
+|---|---|---|---|
+| **G1 输入门** | 开跑前 | scope 台账存在且未过期 / OpenAPI 可解析 / ≥2 个测试账号 / 标识画像齐全 | 拒绝启动，列出缺哪项 |
+| **G2 面门** | W1 结束、进 W2 前 | `surface.json` 非空 / 无 source 的已标 `inferred` / 影子接口已列出 | 退回补面，不许带残缺面进验证 |
+| **G3 执行门** | 每次工具调用前 | scope 命中 / 档位允许该 effect / 速率未超 / 未熔断 | 拒绝该次调用并记 `decision` |
+| **G4 出门** | 出报告前 | 每条 confirmed 有 evidence ID / inconclusive 已归档 / 覆盖率账本已生成 | 不许出报告 |
+
+### 门禁与档位的配合
+
+```
+G3 是唯一逐个请求生效的门禁，它读 decision 表：
+  allowed = scope.match(target)
+        AND tier >= action.required_tier
+        AND rate.ok(target)
+        AND not circuit_open(target)
+        AND (effect != write OR approval_token != null)
+```
+
+**G3 必须默认 deny。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（ARTEX 的 `intercept_rules` 默认 `allow`，是反面教材）。
 
 ---
 
@@ -531,102 +712,10 @@ constraints:
 
 ---
 
-## 13. Skill 层设计（v0.2 新增）
-
-> 结构模式来自对 ARTEX 68 个 skill / 493 个 SKILL.md 的实测观察。详见 `Skill编写规范.md`。
-
-### 13.1 三层结构
-
-```
-skills/<name>/
-  SKILL.md      ← 索引 + 边界 + 完成定义 + 门禁（≤400 行，每次进上下文）
-  refs/         ← 决策链，一个场景一个文件（按需读，不进上下文）
-  scripts/      ← 参考模板（禁止直接跑，复制到 OUTDIR 改后运行）
-```
-
-**核心原则：SKILL.md 不放具体 payload，只放"什么情况读哪个 ref"。** 这是把 4000 行压进 400 行的唯一办法。
-
-### 13.2 七个 skill
-
-| skill | 覆盖 | refs 内容 |
-|---|---|---|
-| `01-recon-surface` | W1 建面 | 静态提取 / 运行时抓取 / 影子接口 / 参数合并 |
-| `02-authz-matrix` | 权限矩阵 | 匿名访问 / 角色越权 / 权限树还原 |
-| `03-exposure-scan` | 暴露面 | `.git` / `.env` / 备份 / Actuator / Swagger |
-| `04-secret-scan` | 密钥 | JS / 响应 / 错误页 / 配置文件 |
-| `05-param-probe` | 参数注入 | SQLi / SSTI / 命令 / XXE / 隐藏参数 |
-| `06-idor-diff` | 越权差分 | 归属判定 / 批量性 / 标识画像 |
-| `07-chain-report` | 链推演 | 关系边 / 路径枚举 / 定级 / 报告 |
-
-### 13.3 SKILL.md 必备章节
-
-```markdown
-# <名字>（一句话定位）
-## 边界与禁止（Agent 必读 · 违反即越界）   ← 放最前面
-## 两层模型 + 运行模式
-## 完成定义                              ← checklist，可逐项打勾
-## 脚本与门禁                             ← 何时必须跑什么、跑前改什么
-## 工具与输出约束                          ← 上下文/输出量的硬限制
-## 执行路线图（Phase 0..N）
-## 附加资源（指向 refs/）
-```
-
-### 13.4 决策链写法（refs 的灵魂）
-
-**不写成教程式步骤，写成"当 X 情况出现时，接下来怎么判断"：**
-
-```markdown
-### 情形：参数疑似可控，先判它到底注不注得动
-- 判据：看到什么信号
-- 动作：下一步做什么（≤3 步）
-- 结论：confirmed / not_vuln / inconclusive
-- 证据要求：必须留下什么
-```
-
-每个情形必须有**结论**和**证据要求**。没有结论 → agent 无限试探；没有证据要求 → 给出无法复现的判断。
-
-### 13.5 上下文纪律（作为强制 NFR）
-
-| 约束 | 说明 |
-|---|---|
-| 大文件 | >100KB 的 `index-*.js` **禁止** Read/grep 进上下文，用脚本批处理 |
-| grep 输出 | 必须 `\| head -20`，对话只保留 path 摘要 |
-| 校验 | 用 `wc -l` / `ls \| wc -l`，禁止 Read 整个目录 |
-| 中间产物 | 一律写 `runs/<id>/<stage>/`，不贴进对话 |
-
-**没有这一节，agent 跑一个大 bundle 就把上下文烧穿了。**
-
----
-
-## 14. 门禁（Gate）定义（v0.2 新增）
-
-门禁是"不满足就不许进下一阶段"的硬检查。四个：
-
-| 门禁 | 触发点 | 检查项 | 不通过时 |
-|---|---|---|---|
-| **G1 输入门** | 开跑前 | scope 台账存在且未过期 / OpenAPI 可解析 / ≥2 个测试账号 / 标识画像齐全 | 拒绝启动，列出缺哪项 |
-| **G2 面门** | W1 结束、进 W2 前 | `surface.json` 非空 / 无 source 的已标 `inferred` / 影子接口已列出 | 退回补面，不许带残缺面进验证 |
-| **G3 执行门** | 每次工具调用前 | scope 命中 / 档位允许该 effect / 速率未超 / 未熔断 | 拒绝该次调用并记 `decision` |
-| **G4 出门** | 出报告前 | 每条 confirmed 有 evidence ID / inconclusive 已归档 / 覆盖率账本已生成 | 不许出报告 |
-
-### 门禁与档位的配合
-
-```
-G3 是唯一逐个请求生效的门禁，它读 decision 表：
-  allowed = scope.match(target)
-        AND tier >= action.required_tier
-        AND rate.ok(target)
-        AND not circuit_open(target)
-        AND (effect != write OR approval_token != null)
-```
-
-**G3 必须默认 deny。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（ARTEX 的 `intercept_rules` 默认 `allow`，是反面教材）。
-
----
-
 ## 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v0.1 | — | 初版：定位 / 三条流水线 / 三档 / 证据四级 / 14 张表 / 里程碑 / 验收 |
 | v0.2 | — | 吸收 ARTEX skill 层工程规范：三层结构、决策链写法、上下文纪律、完成定义、四个门禁 |
+| v0.3 | — | 引入双 profile：§5.5 Profile（selfcheck/bounty）、§6.5 可提交性评分、§6.6 提交稿生成；北极星改双指标；表加 profile/submittable/dup_risk/cvss；风险加"误报毁信誉""越权使用" |
