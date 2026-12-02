@@ -1,62 +1,113 @@
 id: recon.anon.classify
-name: 匿名接口四分类（A0 / A1 / C0 / X）
+name: 匿名接口八分类（二维：可调通 × 后果）
 category: authz
 tier: R
 evidence_level: E1
 severity_base: info
 owasp: WSTG-ATHZ-01
 
-# 来源：传智 ityxb 实战矩阵（runs/anon-matrix.tsv 的 cls 列）。
-# 目的：把"匿名返回 200"拆成四类，只让 A1 出 finding，压掉 80% 噪音。
+# 来源：传智 ityxb 实战矩阵 81 条（runs/anon-matrix.json）+ 回放验证。
+# v1 只有 4 类，与人工判定一致率 65.4%；扩到 8 类后 70.4%。
+# 剩余 30% 误差集中在两个需要语义判断的点，见文末"LLM 介入点"。
 
 requires:
   - endpoint_list
 
 precondition:
-  - 已获得接口清单（来自 01-recon-surface）
+  - 已获得接口清单
+  - 已采随机路径基线（status + bytes + body_sha256）★ 三者缺一不可
 
 execute:
   step_0_baseline:
-    desc: 先采随机路径基线（关键，没有这一步会误判）
-    cmd: GET /<随机字符串>
+    desc: 采随机路径基线，取 3 次结果的交集
+    cmd: GET /<随机字符串> × 3
     record: [status, bytes, body_sha256]
+    note: |
+      只比 bytes 会误伤：实测 10/81 条 C0 的字节数与未部署基线完全相同（都是 103B「系统繁忙」）。
+      **必须比 body_sha256**，字节数相同但内容不同就是不同结论。
   step_1_probe:
     desc: 对每个接口用匿名身份发请求（不带任何 Cookie/Token）
     params_policy: |
-      依次尝试三种参数形态，命中即停：
+      依次尝试三种形态，命中即停：
         1. 空参数
         2. 最小合理值（按 JS 调用点补）
         3. 业务关键词（如 collegeName=北京）
   step_2_classify:
-    desc: 按判定顺序分类（顺序不可换）
+    desc: 二维分类（第一维：通不通；第二维：有什么后果）
 
 judge:
-  # 按顺序匹配，命中即止
+  # ── 第一维：X 未部署 ─────────────────────────────────────────────────
   X_undeployed: >-
     status == baseline.status AND bytes == baseline.bytes
     AND body_sha256 == baseline.body_sha256
+  X_soft: >-
+    status == baseline.status AND bytes == baseline.bytes
+    AND body_sha256 != baseline.body_sha256       # 字节同但内容不同 → 不是 X
+
+  # ── 第二维：B 有副作用（按接口名 + 响应字段判定）────────────────────
+  B1_effect_landed: >-
+    接口名含 upload/save/create + 响应含 attId/url/fileName/id 等落地标识
+    或 复测时能观察到该资源确实被创建
+  B0_effect_null: >-
+    接口名含 upload/save/create + 响应 success=true 但落地字段为 null
+    （注意：file_path:null 会泄露内部包名/路径，本身是信息泄露）
+
+  # ── 第二维：C 被挡 ─────────────────────────────────────────────────
+  C2_no_throttle: >-
+    success=false AND errorMessage 含 验证码/频繁/次数/限制
+    OR success=true AND 接口名含 sendSms/sendCode 且 连续 5 次全部成功
+    （C2 = 被机制挡了，但该机制本身有缺陷：无频控/验证码可复用）
   C0_guarded: >-
-    success == false AND errorMessage 非空
-    （cookie没值 / 参数错误 / 验证码错误 / 系统繁忙）
+    success=false AND errorMessage 非空
+    且不属于 C2
+
+  # ── 第二维：A 有返回 ───────────────────────────────────────────────
+  A1_business_data: >-
+    success=true AND count>0
+    AND 数据含用户维度字段（userId/userIdList/ownerId/study_num/studentId）
+    或 数据是可枚举的业务对象（订单/课程资源/知识节点）
+  A2_display_data: >-
+    success=true AND count>0
+    AND 数据为配置/展示类（banner/category/dict/advert/config），无可利用价值
   A0_empty: >-
-    success == true AND resultObject 是 list AND count == 0
-  A1_realdata: >-
-    success == true AND count > 0
+    success=true AND count==0 AND resultObject 是 list
+
   inconclusive: true
 
-note: |
-  **X 类（未部署）是最容易被误判的。**
-  框架对任意路径返回统一的 200 + 错误 JSON，如果不做基线对比，
-  你会把几十个"未部署"接口当成"匿名可调"，清单全是噪音。
+# ── 出 finding 的规则 ────────────────────────────────────────────────────
+finding_policy:
+  A1: confirmed          # 匿名可读业务数据
+  B1: confirmed          # 匿名可写，副作用已落地
+  B0: confirmed_soft     # 无副作用但泄露内部信息
+  C2: confirmed_soft     # 被挡但机制有缺陷（短信轰炸/验证码复用）
+  C0: not_vuln           # 被挡且机制正常
+  A2: not_vuln           # 公开展示数据
+  A0: not_vuln           # 空列表
+  X:  drop               # 未部署，直接丢弃
 
-  判定顺序必须是 X → C0 → A0 → A1，因为 X 的响应也可能带 errorMessage。
+# ── LLM 介入点（这是剩余 30% 误差的来源）────────────────────────────────
+llm_points:
+  - point: A1 vs A2 的区分
+    why: |
+      "75 条高校字典"和"20 条课程分类"在结构上一模一样（都是 list + id + name），
+      差别在业务语义：前者是内部字典可被爬去撞库，后者是公开导航。
+      纯规则只能按接口名关键词猜，误判率高（实测 A2→A1 误判 4 条、A1→A2 误判 1 条）。
+    output: '{class: A1|A2, why: "...", evidence_fields: [...]}'
+    constraint: 必须引用具体字段名，不能只说"看起来像业务数据"
 
-  只有 A1 出 finding（匿名可调 + 返回真实数据）。
-  A0 进矩阵但不出报告（无数据泄露）。
-  C0 记录但不算漏洞（可能被绕过，但本次未绕过）。
-  X 直接丢弃。
+  - point: C0 vs C2 的区分
+    why: |
+      checkValidateCode 既"被验证码挡了"（C0），又"无失败计数"（C2 缺陷）。
+      双重属性，需要判断"缺陷是否独立成立"。
+    output: '{primary: C0|C2, secondary_vuln: bool, why: "..."}'
+    constraint: 若判 C2，必须给出"5 次连续成功"或"错误计数不递增"的证据
 
 constraints:
-  max_requests: 接口数 × 1
+  max_requests: 接口数 × 3
   no_write: true
-  baseline_required: true    # 没有基线不许判 X 类
+  baseline_required: true
+  baseline_compare: body_sha256   # 不能只比 bytes
+  burst_check:
+    desc: 频控类接口（sendSms/sendCode）连发 5 次判定是否无限制
+    max_burst: 5
+    only_on: [sendSms, sendCode, sendValidateCode, getCode]
