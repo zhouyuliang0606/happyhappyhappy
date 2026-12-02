@@ -1,6 +1,12 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v0.4 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+> 版本 v0.5 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+>
+> **v0.5 变更**（补第四层：人工仲裁）：
+> 三层判定漏了最后一道闸——规则和 LLM 都会判错。新增 §5.7 人工仲裁层：
+> 五条触发条件 + priority 公式（只有 ≥0.5 才进队列，约 10% 的量）+ 决策包 + 四种裁决回流。
+> §8 加 `arbitration` 表；§12.7 加仲裁验收（召回 100% / 收敛 90% / 回流 80%）；
+> §10 加两条风险（队列积压、仲裁缺位）。
 >
 > **v0.4 变更**（判定管线分层，核心假设修正）：
 > v0.3 假设"判定全交规则"，实测证明不成立（YAML 无法覆盖语义判断）。改为**三层判定管线**：
@@ -231,6 +237,88 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 
 **稳态预期：规则覆盖 70%，LLM 处理 30%。不追求 100% 规则化。**
 
+### 5.7 第四层：人工仲裁（v0.5 新增）
+
+> 规则和 LLM 都会判错，但错在不同地方。**判不了的、判得没把握的、两个判得不一样的，交人。**
+
+```
+第一层 硬排除（规则）    ~55%
+第二层 证据包（代码）    结构化
+第三层 语义分级（LLM）   ~28%
+第四层 人工仲裁（人）    只接"高代价 × 高不确定"的那一小撮
+```
+
+### 什么情况交人（五条触发，按代价排序）
+
+| # | 触发条件 | 理由 |
+|---|---|---|
+| 1 | **高危 + 证据弱**：`severity=critical` 但证据只有 E3/E4 | 高危误报代价最大 |
+| 2 | **规则与 LLM 冲突**：规则判 C0、LLM 判 C2（或反之） | 分歧点往往就是规则盲区 |
+| 3 | **LLM 置信度低**：`confidence=low` 且 `need_more` 非空 | 模型自己说没把握 |
+| 4 | **LLM 越界**：无 `why` / 无 `evidence_fields` / 越界定性 | 契约不通过不重试，直接给人 |
+| 5 | **链的最后一跳**：攻击链锚点验证結果 | 决定整条链定级 |
+
+**不交人的**：PENDING 但属低价值信号（A0 候选、普通展示数据）→ LLM 判 + 人工**抽查 10%**。
+**这就是"部分开放"的可操作定义：不是所有不确定都交人。**
+
+### 仲裁优先级（决定人先看哪条）
+
+```
+priority = 若成立时的 severity × 不确定性 × 证据弱度
+
+severity:   critical=1.0  high=0.8  medium=0.5  low=0.2
+不确定性:   规则/LLM 冲突=1.0  仅 LLM 低置信=0.7  仅规则判不了=0.4
+证据弱度:   E4=1.0  E3=0.8  E2=0.3  E1=0.1
+```
+
+**只有 `priority ≥ 0.5` 才进人工队列。** 实测 81 条里约 8–10 条会触发。
+
+### 给人工的不是结论，是决策包
+
+```yaml
+arbitration_pack:
+  id: ARB-0042
+  question: "这算 C0（正常）还是 C2（无频控缺陷）？"
+  rule_says:    { cls: C0, reason: "success=false + errorMessage" }
+  llm_says:     { cls: C2, why: "5 次连发全成功，无频控", confidence: low }
+  disagreement: "规则看到被挡，LLM 看到连发成功——两者看的是不同请求"
+  evidence:     { requests: [...], responses: [...], baseline: {...} }
+  similar_cases: [...]      # 从回归集自动带出同类的历史裁决
+  options: [C0, C2]
+  cost_if_wrong: "判 C0 漏掉短信轰炸；判 C2 可能是 WAF 拦截误判"
+```
+
+**`similar_cases` 是关键**——把回归集变成裁决辅助，人不用从零判断。
+
+### 四种裁决与回流
+
+| 裁决 | 含义 | 回流动作 |
+|---|---|---|
+| `confirm_rule` | 规则对、LLM 错 | 记 LLM 误判样本，**不动规则** |
+| `confirm_llm` | LLM 对、规则漏 | 同类 ≥3 次 → **沉淀成新硬门槛** |
+| `both_wrong` | 两个都不对 | **最值钱**：说明缺一个判定维度 |
+| `need_evidence` | 证据不足 | 记入采集要求，下次自动补 |
+
+每条裁决写 `arbitration` 表，并自动进 `regression/cases.yaml`。
+
+### 人工通道（决定这套流程能不能用起来）
+
+| 版本 | 形态 | 单条耗时 | 适用 |
+|---|---|---|---|
+| v1 | CLI `preflight review --queue` | 10 秒 | 第一版 |
+| v2 | **Web 队列，支持批量** | 3 秒 | 量上来时**刚需** |
+| v3 | 飞书/Slack 卡片 | 5 秒 | 团队协作 |
+
+**必须能批量**——一条条看要一小时，人就不看了。
+
+### 裁决权分级
+
+| 对象 | 谁 |
+|---|---|
+| L1/L2 判定分歧 | 安全工程师 |
+| L3 写操作 / Critical | 负责人 + 授权人 |
+| `both_wrong` 新增判定维度 | 规则维护者 |
+
 ---
 
 ## 6. 功能需求
@@ -382,6 +470,22 @@ surface_edge(id, from_node, to_node, kind[calls|flows_to|returns])
 coverage(id, run_id, item_id, category, status[tested|skipped|missing], reason)
 
 retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
+
+-- v0.5 新增：第四层人工仲裁
+arbitration(
+  id, run_id, finding_id,
+  rule_says,          -- JSON: {cls, reason}
+  llm_says,           -- JSON: {cls, why, confidence}
+  disagreement,       -- 分歧描述
+  priority,           -- 仲裁优先级（公式算出）
+  trigger,            -- 触发的五条之一：high_sev_weak_evidence | rule_llm_conflict |
+                      --   llm_low_confidence | llm_contract_violation | chain_anchor
+  human_verdict,      -- confirm_rule | confirm_llm | both_wrong | need_evidence
+  verdict_by,         -- 裁决人
+  verdict_why,        -- 裁决理由（必填）
+  resolved_at,
+  fed_back            -- 是否已回流（生成规则 / 入回归集）
+)
 ```
 
 **约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可演进。
@@ -422,13 +526,14 @@ retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
 | agent | 现成 coding agent + skill 形态 | 自建运行时无收益 |
 | 工具 | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | 6 个封顶 |
 
-### 判定分工（v0.4：由 20/80 改为三层）
+### 判定分工（v0.5：四层）
 
 | 层 | 执行者 | 做什么 | 占比 |
 |---|---|---|---|
 | 硬排除 | **规则 YAML** | 状态码/字节/字段存在性/证据为空 | ~55% 的量 |
 | 证据包 | **代码** | 结构化提取→判定包 | 全部候选 |
 | 语义分级 | **LLM** | A1/A2、C0/C2、"这是不是伪装" | ~28% 的量 |
+| **人工仲裁** | **人** | 高代价 × 高不确定的那一小撮 | **~10% 的量**（81 条里 8–10） |
 | 事实定性 | **规则 + 证据** | 漏洞存在/不存在、severity | 全部 finding |
 
 | 位置 | 用 LLM | 输出 |
@@ -458,6 +563,8 @@ retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
 | **误报毁信誉**（bounty 特有） | verifier 强制全跑 + submittable ≥60 才出 + 自动查是否已在公开模板库 |
 | **越权使用**（拿平台打未授权目标） | scope 台账必须带授权凭证字段（授权书编号/范围/有效期），bounty 模式强制校验，无凭证拒绝启动 |
 | 规则库维护成本 | 规则 YAML 化 + 覆盖率账本驱动优先级 |
+| **人工队列积压**（v0.5） | 仲裁量超阈值时自动降级：`priority < 0.5` 的改走 LLM + 抽查；每日上限 N 条（默认 20），超出顺延；连续 3 天积压则告警并暂停新 run |
+| **仲裁缺位**（v0.5） | 无裁决人时不得出报告（G4 门禁加一条：存在未决仲裁则阻塞） |
 
 ---
 
@@ -510,13 +617,22 @@ retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
 - [ ] 用过去 12 个月修过的 bug 做回归，**复现率 ≥ 70%**（仅计 `accepted: true` 的案例）
 - [ ] 若 < 30%，说明规则太浅，重做判定规则而不是加功能
 
-### 12.6 判定分层正确（v0.4 新增）
+### 12.6 判定分层正确（v0.4 新增，v0.5 扩充）
 
 - [ ] 硬排除层的误判率 < 2%（X 类/A0/C0 这类可枚举判断，用 `body_sha256` 而非 bytes）
 - [ ] 语义分级层与人工判定的一致率 ≥ 85%（回放矩阵实测基线 70.4%，目标 85%）
 - [ ] LLM 判定的每条都带 `why` + `evidence_fields`，无理由的占比 < 1%
 - [ ] 同一 finding 二次判定结果一致（靠落库固化，不靠模型稳定）
 - [ ] 规则覆盖率与 LLM 介入率的比例落在 **70/30 ± 10%** 区间
+
+### 12.7 人工仲裁（v0.5 新增）
+
+- [ ] **仲裁召回率 100%**：五条触发条件命中的，必须全部进人工队列（不能漏）
+- [ ] **仲裁收敛率 ≥ 90%**：进队列的条目，人工在 24 小时内给出裁决
+- [ ] **裁决回流率 ≥ 80%**：每条裁决 3 天内回流成规则修改或回归集案例
+- [ ] **仲裁量可控**：单轮进入人工队列的条目 ≤ 总量的 15%（超了说明前两层有问题）
+- [ ] **`both_wrong` 有产出**：每季度至少产出 1 个新判定维度（这是最有价值的信号）
+- [ ] **G4 门禁**：存在未决仲裁时不得出最终报告（阻塞而非降级）
 
 ---
 
@@ -800,3 +916,4 @@ constraints:
 | v0.2 | — | 吸收 ARTEX skill 层工程规范：三层结构、决策链写法、上下文纪律、完成定义、四个门禁 |
 | v0.3 | — | 引入双 profile：§5.5 Profile（selfcheck/bounty）、§6.5 可提交性评分、§6.6 提交稿生成；北极星改双指标；表加 profile/submittable/dup_risk/cvss；风险加"误报毁信誉""越权使用" |
 | v0.4 | — | **判定管线分层**：新增 §5.6（规则硬排除/代码证据包/LLM 语义分级）；§9 由 20/80 改三层分工；§12.6 加分层正确率验收；规则定位由"判定全部"改为"硬排除器 + LLM 输入契约"。原则不变：LLM 不判漏洞存在性 |
+| v0.5 | — | **补第四层人工仲裁**：新增 §5.7（五条触发 + priority 公式 + 决策包 + 四种裁决回流 + 通道/裁决权分级）；§9 改四层；§8 加 `arbitration` 表；§12.7 加仲裁验收；§10 加队列积压/仲裁缺位两条风险 |
