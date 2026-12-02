@@ -1,6 +1,12 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v0.5 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+> 版本 v0.6 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+>
+> **v0.6 变更**（Agent 架构与记忆，整体借鉴 ARTEX AI 基础设施）：
+> 新增 §15（12 小节）：三层记忆 + 归档可回读、5 节点压缩管线、成对保护、
+> 触发阈值配置、**角色从 11 个砍到 3 个**（planner/worker/verifier）、
+> run→stage→step 状态机、sidequestion 独立预算、llmrec、llmpool、上下文面板。
+> §8 加 4 张表（message/archive/llm_record/side_question）。
 >
 > **v0.5 变更**（补第四层：人工仲裁）：
 > 三层判定漏了最后一道闸——规则和 LLM 都会判错。新增 §5.7 人工仲裁层：
@@ -486,6 +492,34 @@ arbitration(
   resolved_at,
   fed_back            -- 是否已回流（生成规则 / 入回归集）
 )
+
+-- v0.6 新增：Agent 架构与记忆（§15）
+
+message(                        -- L1 原始消息
+  id, run_id, seq,              -- seq 全局递增，映射 m00012 这种编号
+  role, content, tool_calls, tool_results,
+  tokens, ts
+)
+
+archive(                        -- L2/L3 摘要归档
+  id, run_id, block_id, tier,   -- tier 1/2/3
+  range_start, range_end,       -- 覆盖的 message.seq 区间
+  path,                         -- runs/<id>/archives/bN_tierM.md
+  tokens_before, tokens_after,  -- 压缩收益
+  created_at
+)
+
+llm_record(                     -- 全量调用记录（§15.8）
+  id, run_id, task_id, worker,
+  model, input_tokens, output_tokens, cached_tokens,
+  input_summary, output_summary, duration_ms, ts
+)
+
+side_question(                  -- 中途反问（§15.7，独立预算）
+  id, run_id, question, options,
+  answer, answered_by, budget_used,
+  ts
+)
 ```
 
 **约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可演进。
@@ -729,6 +763,211 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
 
 ---
 
+## 15. Agent 架构与记忆（v0.6 新增）
+
+> **这一节整体借鉴 ARTEX 的 AI 基础设施**（`norma/noa` 约 140 符号 + `norma/compaction` 20 个）。
+> 它这套是实战打磨出来的，比工具集值钱。
+> **但角色数量要砍**：它 11 个 agent，我们只要 3 个（见 §15.5）。
+
+### 15.1 三层记忆 + 归档（无损压缩）
+
+**核心原则：压缩只移动位置，不丢内容。**
+
+```
+L1 原始消息  m00012 - m00160
+     ↓ Tier 1 压缩（CONDENSATION）
+L2 蒸馏摘要  只含决策和结果
+     ↓ Tier 2 压缩（ULTRA-CONDENSATION）
+L3 超压缩    裸事实
+```
+
+上下文里出现的是这个：
+
+```xml
+<noa-archive block="b6" tier="2" range="m0012-m0160" path="runs/<id>/archives/b6_xxx.md"/>
+```
+
+| 字段 | 含义 |
+|---|---|
+| `block` | 块 ID，可反解出 summary ID |
+| `tier` | 压缩级别 1/2/3 |
+| `range` | 覆盖的原始消息区间 |
+| `path` | 归档文件绝对路径 |
+
+**模型需要细节时自己 `Read` 那个 path。不要求用户重新粘贴。**
+
+目录结构：
+
+```
+runs/<run_id>/
+  messages/          L1 原始消息，按 m00012.json 分文件
+  archives/          L2/L3 摘要归档
+    b1_tier1.md
+    b6_tier2.md
+  state.json
+```
+
+### 15.2 压缩管线（5 个节点，不是 6 个）
+
+| 节点 | 作用 | 我们的适配 |
+|---|---|---|
+| `sizing` | 计算每条消息/块大小 | 同 ARTEX |
+| `sync` | 同步块状态 | 同 |
+| **`nudge`** | **注入提示让模型自己压** | 同（核心） |
+| `prune` | 修剪已压块 | 同 |
+| `truncate` | 大输出截断 + 紧急兜底 | 合并 ARTEX 的 `hideCompressCalls` + `emergencyTruncate` |
+
+**去掉 `hideCompressCalls`**：ARTEX 要隐藏压缩调用是因为它的压缩对用户透明；我们的 run 目录本来就给研发看，不需要隐藏。
+
+### 15.3 触发阈值（配置项）
+
+```yaml
+memory:
+  window: 200000              # 模型上下文窗口 tokens
+  tier1_trigger: 0.60         # 用到 60% 触发 Tier1
+  tier2_trigger: 0.80         # 80% 触发 Tier2
+  emergency_trigger: 0.92     # 92% 强行截断
+  nudge_growth_floor: 20000   # 距上次 nudge 增长 < 20k 不重复提示
+  min_pressure_benefit: 0.15  # 压缩收益 < 15% 就不压（避免无意义开销）
+  protected: [scope_snapshot, system_prompt, arbitration_pending]
+```
+
+### 15.4 成对保护（硬规则，拆了会 400）
+
+```
+工具对：tool_call ↔ tool_result   必须同时保留或同时压缩
+推理对：reasoning ↔ 后续 action   必须成对
+孤立清理：stripOrphanedToolCalls / stripOrphanedToolResults / stripOrphanedReasoning
+可见轮次：keepReasoningForVisibleTurns  最近 N 轮的推理保留
+```
+
+**这不是优化项，是正确性要求。** LLM API 对 tool_call/tool_result 的配对有硬校验，压缩拆开直接报错。
+
+### 15.5 Agent 角色：3 个（砍掉 8 个）
+
+| 角色 | 职责 | 为什么保留 |
+|---|---|---|
+| **planner** | 把任务拆成 stage/step，产出执行计划 | 长任务需要规划，且规划结果可缓存复用 |
+| **worker** | 执行单个 step，调用工具，产出结构化结果 | 唯一真正干活的 |
+| **verifier** | 对 worker 的产出做证伪（只在 arbitor 队列里跑） | 对应 §5.7 第四层的前置证伪 |
+
+| ARTEX 有但我们不要 | 理由 |
+|---|---|
+| `mainagent` | 我们只有一个入口，不需要"总控" |
+| `exploit` / `pentest` / `run_in_worker` | 我们的检查项是规则化的，不需要"攻击专家" |
+| `avevasion` | 不做免杀 |
+| `kb_curator` | 我们不维护知识库（规则库靠误判回流） |
+| `goals` | 任务拆解归 planner |
+| `auto` | 自动模式对自测平台是风险 |
+| `worker.intranet` | 不做内网 |
+
+**核心区别：ARTEX 的 11 个角色是"分工协作"，我们的 3 个是"流水线工序"。**
+
+### 15.6 状态机：run → stage → step
+
+```yaml
+run:
+  id: r-2026-1203-a1b2
+  profile: selfcheck
+  stages:
+    - {name: surface,  status: done,    out: surface.json}
+    - {name: checks,   status: running, progress: "12/23"}
+    - {name: chain,    status: pending}
+    - {name: report,   status: pending}
+  steps:                      # 每个 step 是原子动作
+    - {id: s1, stage: checks, check: idor.read.cross_tenant, status: done}
+    - {id: s2, stage: checks, check: authz.anonymous,       status: running}
+```
+
+**断点续跑**：每个 stage 完成写 `state.json`，中断后从断点继续。
+**幂等**：`step_id` 是主键，重跑覆盖不追加。
+
+### 15.7 sidequestion：中途反问（独立预算）
+
+Agent 卡住时问用户，**用独立 token 预算，不占主上下文配额**：
+
+```
+inputBudget / outputBudget     独立预算（默认各 8k）
+isContextOverflow              溢出检测
+snapshotSummaryMessages        把主上下文的关键消息快照进去
+```
+
+答完把结论合并回主会话，不保留整个反问对话。
+
+**使用场景**：判定证据不足（`need_evidence`）、需要确认 scope 边界、遇到歧义配置。
+
+### 15.8 llmrec：全量调用记录
+
+每次 LLM 调用包一层，落库：
+
+```sql
+llm_records(
+  id, run_id, task_id, worker,
+  model, input_tokens, output_tokens, cached_tokens,
+  input_summary, output_summary,   -- 摘要，不存全文
+  ts, duration_ms
+)
+```
+
+**用途**：
+1. 成本核算（哪类检查最贵）
+2. 调试（为什么这条判错了）
+3. 审计（客户问"你用了什么模型"）
+
+### 15.9 llmpool：多模型 + fallback
+
+```
+llm_profiles(id, name, provider, model, base_url, api_key_ref, max_tokens)
+llm_health(profile_id, ok, latency_ms, checked_at)
+```
+
+策略：
+- 主模型失败（429/5xx/超时）→ 切备用
+- 判定类调用优先用便宜模型（语义分级不需要强模型）
+- 规划类用强模型（planner）
+- 记录每次切换（进 `llm_records`）
+
+### 15.10 上下文面板（给人看的）
+
+```
+Context breakdown:
+  system        12.4k  ( 6%)
+  scope          2.1k  ( 1%)
+  messages      98.3k  (49%)
+  archives       1.2k  ( 1%)
+  tool_results  86.0k  (43%)
+  ─────────────────────────
+  total        200.0k / 200.0k  ⚠ 已满
+```
+
+对应 ARTEX 的 `ComputeContextBreakdown` / `FormatBreakdown` / `FormatPanel`。
+**用途**：研发能看懂"为什么它开始压上下文了"。
+
+### 15.11 与 ARTEX 的差异
+
+| 维度 | ARTEX | 本项目 |
+|---|---|---|
+| 压缩级别 | 3 级 | 3 级（保留） |
+| 管线节点 | 6 个 | 5 个（去掉 hide-compress） |
+| agent 角色 | 11 个 | **3 个**（planner/worker/verifier） |
+| 记忆范围 | 对话 + 业务对象 | 同（finding/intent 压缩） |
+| 反问预算 | 独立 | 同 |
+| 调用记录 | llmrec | 同 |
+| 多模型 | llm_profiles | 同 |
+| 隐藏压缩调用 | 是 | 否（run 目录本来就公开） |
+
+### 15.12 验收（v0.6 新增）
+
+- [ ] 单次任务跑到上下文 200k 不中断（靠压缩撑住）
+- [ ] 归档还原率 100%：任意摘要的 `path` 都能 Read 出原文
+- [ ] 压缩后无 400 报错（工具对/推理对成对保护生效）
+- [ ] 压缩导致的判定偏差 < 5%（拿压缩前后的判定结果对比）
+- [ ] nudge 有效：80% 的触发能被模型响应（不是每次都靠 emergency 截断）
+- [ ] 上下文面板可读（人能看出钱花在哪）
+- [ ] 每次 LLM 调用都有 `llm_records` 记录（覆盖率 100%）
+
+---
+
 ## 附录 A：从 ARTEX 提取的可复用资产
 
 > 来源：`ARTEX-0.4.8-linux-x64`（Go 1.27，静态链接）。静态拆解，未执行。
@@ -917,3 +1156,4 @@ constraints:
 | v0.3 | — | 引入双 profile：§5.5 Profile（selfcheck/bounty）、§6.5 可提交性评分、§6.6 提交稿生成；北极星改双指标；表加 profile/submittable/dup_risk/cvss；风险加"误报毁信誉""越权使用" |
 | v0.4 | — | **判定管线分层**：新增 §5.6（规则硬排除/代码证据包/LLM 语义分级）；§9 由 20/80 改三层分工；§12.6 加分层正确率验收；规则定位由"判定全部"改为"硬排除器 + LLM 输入契约"。原则不变：LLM 不判漏洞存在性 |
 | v0.5 | — | **补第四层人工仲裁**：新增 §5.7（五条触发 + priority 公式 + 决策包 + 四种裁决回流 + 通道/裁决权分级）；§9 改四层；§8 加 `arbitration` 表；§12.7 加仲裁验收；§10 加队列积压/仲裁缺位两条风险 |
+| v0.6 | — | **Agent 架构与记忆**：新增 §15（三层记忆+归档可回读/5节点管线/成对保护/阈值配置/角色砍到 3 个/状态机/sidequestion/llmrec/llmpool/上下文面板）；§8 加 message/archive/llm_record/side_question 四表；§15.12 加 7 条验收 |
