@@ -1,5 +1,5 @@
 # 单机版编排：app + browser（SQLite 内嵌，无 db 容器）
-# 启动：docker compose up -d → http://127.0.0.1:8000
+# 启动：docker compose up -d → http://127.0.0.1:5090
 
 services:
   app:
@@ -8,7 +8,7 @@ services:
     container_name: preflight
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8000:8000"          # 只绑本地，外部连不上（零认证的安全边界）
+      - "127.0.0.1:5090:5090"          # 只绑本地，外部连不上（零认证的安全边界）
     volumes:
       - ./data:/app/data               # SQLite + 任务历史
       - ./runs:/app/runs               # 证据 / 归档 / 报告
@@ -17,7 +17,7 @@ services:
       TZ: Asia/Shanghai
       PF_DB: sqlite:////app/data/preflight.db
       PF_BROWSER_WS: ws://browser:3000
-      PF_LISTEN: 127.0.0.1:8000
+      PF_LISTEN: 127.0.0.1:5090
       PF_LLM_KEY: ${LLM_KEY:-}
       PF_OAST_DOMAIN: ${OAST_DOMAIN:-}
     depends_on:

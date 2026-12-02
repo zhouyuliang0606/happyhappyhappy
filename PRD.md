@@ -1,6 +1,12 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v0.7 ｜ 状态：待评审 ｜ 基于 ARTEX 0.4.8 静态拆解结论
+> 版本 v0.8 ｜ 状态：待评审
+>
+> **v0.8 变更**（TS + Python 双栈，端口改 5090）：
+> §9 技术选型改为双栈——Node 管状态（Fastify + TS：队列/状态/DB/报告/UI），
+> Python 管计算（无状态 CLI，JSONL 输出：采集/规则/判定）。
+> 加三条架构红线：Python 不碰 DB / core 可独立跑 / 删掉 api+web 仍能完成扫描。
+> 服务端口 8000 → **5090**。配套 deploy/Dockerfile 改双 runtime 多阶段构建。
 >
 > **v0.7 变更**（定为单机版，明确技术栈）：
 > §4.2 明确砍掉用户系统/登录/RBAC/SaaS；§9 技术选型定案（Python 3.11 + FastAPI + Vue 3 +
@@ -557,29 +563,53 @@ side_question(                  -- 中途反问（§15.7，独立预算）
               报告(md) / CI(json) / 覆盖率账本 / 复测脚本
 ```
 
-### 技术选型（v0.7：定为单机版）
+### 技术选型（v0.8：TS + Python 双栈）
 
-| 项 | 选择 | 理由 |
-|---|---|---|
-| 语言 | **Python 3.11** | AI 辅助编码质量最高；网络/爬虫/LLM 生态最强；改一行 3 秒见效 |
-| API | **FastAPI + uvicorn** | 只做 core 的 HTTP 包装，薄 |
-| 前端 | **Vue 3 + Vite**，打包成静态文件由 FastAPI 托管 | 四个页面：配置/任务/报告/仲裁 |
-| 存储 | **SQLite 默认** / Postgres 可选 | 单机版必须"下载即用"，不能要求装 PG |
-| 队列 | SQLite 表 + 单进程顺序执行 | 单机不需要 `SKIP LOCKED` |
-| 认证 | **无**（监听 127.0.0.1） | 网络层隔离零漏洞；远程访问走 SSH 隧道 |
-| agent | 现成 coding agent + skill 形态 | 自建运行时无收益 |
-| 工具 | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | 6 个封顶 |
-| 分发 | **Docker 镜像 + compose** | `docker compose up` 一行启动 |
+**分工原则：Node 管状态，Python 管计算。**
 
-**分层约束（架构红线）：**
+| 层 | 技术 | 职责 | 理由 |
+|---|---|---|---|
+| **前端** | Vue 3 + TypeScript + Vite | 四个页面（配置/任务/报告/仲裁） | 类型安全 + 组件生态 |
+| **API + 编排** | **Fastify + TypeScript** | 任务队列、run 状态机、DB、报告渲染、DTO | **有状态的东西集中在 Node** |
+| **采集** | **Python 3.11** | playwright、httpx、bundle 解析 | 爬虫生态最强 |
+| **判定** | **Python 3.11** | 规则引擎、YAML、LLM 调用 | PyYAML + LLM SDK 首选 |
+| **共享类型** | `packages/shared/src/dto.ts` | Finding / Evidence / Run / Surface | 一份定义，前端后端同时校验 |
+| **通信** | Node `spawn` Python，stdout 走 **JSONL** | 事件流 | 崩溃隔离 + core 可独立跑 |
+| **存储** | SQLite（better-sqlite3，**Node 侧**） | 18 张表 | 零配置，同步 API |
+| **认证** | **无**（监听 `127.0.0.1:5090`） | — | 网络层隔离零漏洞 |
+| **工具** | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | Python 侧 spawn | 6 个封顶 |
+| **分发** | Docker 双 runtime 镜像 | — | `docker compose up` 一行启动 |
+
+**架构红线（三条，违反任一条就重构）：**
 
 ```
-core/     采集 + 判定 + 报告     ← 纯 Python，不 import FastAPI
-api/      FastAPI 薄包装          ← 只做 HTTP → core 调用
-web/      Vue 3                   ← 只调 API
+① Python 不碰数据库
+   只吃 task.json，只吐 JSONL；DB 读写全在 Node
+
+② core 必须能独立跑
+   python -m core.run --task x.json   ← 不起 Node 也能验证判定
+
+③ 删掉 packages/api 和 packages/web，core/ 仍能完成一次完整扫描
 ```
 
-**判断标准：把 `api/` 和 `web/` 全删掉，`core/` 能不能跑？** 能 → 架构对了。
+```
+packages/
+  shared/   DTO 类型（唯一真相源）
+  api/      Fastify：队列 / 状态 / DB / 报告
+  web/      Vue 3
+core/       Python：无状态 CLI，JSONL 输出
+```
+
+**JSONL 通信示例：**
+
+```jsonl
+{"type":"stage","stage":"surface","status":"done","count":148}
+{"type":"finding","id":"f-001","check":"idor.read","verdict":"confirmed","evidence":"ev-042"}
+{"type":"progress","stage":"checks","done":12,"total":23}
+{"type":"done","exit":0}
+```
+
+**为什么不用 HTTP 连接 Python**：子进程天然隔离崩溃，流式进度不需要 SSE，且 `core` 能在命令行单独调试。
 
 ### 判定分工（v0.5：四层）
 
@@ -1000,7 +1030,7 @@ Context breakdown:
 用户操作：
   git clone / 下载压缩包
   docker compose up -d
-  open http://127.0.0.1:8000
+  open http://127.0.0.1:5090
 
 就这三步。没有建库、没有配环境、没有装依赖。
 ```
@@ -1030,9 +1060,9 @@ volumes:
 
 | 项 | 设定 | 理由 |
 |---|---|---|
-| 监听地址 | `127.0.0.1:8000` | 外人连不上 = 零漏洞 |
+| 监听地址 | `127.0.0.1:5090` | 外人连不上 = 零漏洞 |
 | 认证 | **无** | 单机不需要，自己写登录反而是攻击面 |
-| 远程访问 | **SSH 隧道** | `ssh -L 8000:127.0.0.1:8000 user@host` |
+| 远程访问 | **SSH 隧道** | `ssh -L 5090:127.0.0.1:5090 user@host` |
 | 出口 | 宿主网络或代理环境变量 | bounty 模式要能换 IP |
 
 **不要做登录。** 如果需要多人用，每人一份实例，或者前面加一层 nginx basic auth。
@@ -1270,3 +1300,4 @@ constraints:
 | v0.5 | — | **补第四层人工仲裁**：新增 §5.7（五条触发 + priority 公式 + 决策包 + 四种裁决回流 + 通道/裁决权分级）；§9 改四层；§8 加 `arbitration` 表；§12.7 加仲裁验收；§10 加队列积压/仲裁缺位两条风险 |
 | v0.6 | — | **Agent 架构与记忆**：新增 §15（三层记忆+归档可回读/5节点管线/成对保护/阈值配置/角色砍到 3 个/状态机/sidequestion/llmrec/llmpool/上下文面板）；§8 加 message/archive/llm_record/side_question 四表；§15.12 加 7 条验收 |
 | v0.7 | — | **定为单机版**：§4.2 砍掉用户系统/登录/RBAC/SaaS；§9 技术选型定案（Python 3.11 + FastAPI + Vue 3 + SQLite 默认 + Docker）+ core/api/web 分层红线；新增 §16 部署形态（两容器 / 127.0.0.1 无认证 / 三卷 / 镜像预算 / 6 条验收） |
+| v0.8 | — | **TS + Python 双栈**：§9 改为 Node 管状态（Fastify+TS）+ Python 管计算（无状态 CLI+JSONL）；三条架构红线；端口 8000→5090；deploy 改双 runtime 多阶段构建 |
