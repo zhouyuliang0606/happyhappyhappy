@@ -1,0 +1,125 @@
+# 目标配置模板（target.yaml）
+#
+# 作用：这是"采集 + 判定"的唯一输入。openapi.yaml 只能描述接口，
+#       装不下账号、标识画像、资源 ID —— 而那些是 7 条规则的前置条件。
+#
+# 来源：从 25 个规则文件的 precondition 反推得出（见文末"反推依据"）。
+
+# ── 项目 ────────────────────────────────────────────────────────────────
+project: shop
+env: staging                 # dev | staging | prod
+profile: selfcheck           # selfcheck | bounty
+base_url: https://staging.shop.com
+
+# ── 授权（bounty 必填，selfcheck 可空）─────────────────────────────────
+authorization:
+  ref: null                  # 授权书编号 / 工单号
+  scope_note: null           # 授权范围原文摘要
+  authorized_by: null
+  expires_at: null
+  window_start: null         # 允许测试的时间窗
+  window_end: null
+
+# ── 作用域 ──────────────────────────────────────────────────────────────
+scope:
+  allow_methods: [GET, HEAD, OPTIONS]
+  deny_paths:
+    - /api/pay/*             # 支付类禁止任何写
+    - /api/admin/*/delete
+  allow_hosts:               # 域名 / CIDR / regex
+    - staging.shop.com
+  max_rps: 10                # selfcheck 10 / bounty 2
+
+# ── 建面来源（三选一或组合）─────────────────────────────────────────────
+surface:
+  openapi: ./openapi.yaml    # 有则解析，接口清单最准
+  route_table: ./routes.txt  # 有则与前端调用求差集 → 影子接口
+  crawl: true                # 无 openapi 时爬取
+  bundle_extract: true       # 从 bundle 提取（静态）
+  runtime_harvest: true      # playwright 运行时抓
+
+# ── 账号池（决定哪些规则能跑）───────────────────────────────────────────
+#
+# 规则依赖关系：
+#   authz.anonymous.access      → 不需要账号（anonymous 即可）
+#   authz.role.escalation       → 需要 user + admin
+#   idor.read.cross_tenant      → 需要 user_a + user_b（跨租户）
+#   idor.param.ownership        → 只需 user_a（但要资源 ID 池）
+#   其余                        → 不需要账号
+#
+accounts:
+  - role: anonymous
+    note: 不带任何凭据
+
+  - role: user_a
+    type: bearer               # bearer | cookie | header
+    token: ${TOKEN_A}          # 从环境变量读，不落盘明文
+    profile:                   # ★ 标识画像（IDOR 判定必需）
+      phone_tail: "1234"
+      tenant_id: "t-1001"
+      user_id: "u-1001"
+      email_domain: "example.com"
+
+  - role: user_b
+    type: bearer
+    token: ${TOKEN_B}
+    profile:
+      phone_tail: "5678"
+      tenant_id: "t-2002"
+      user_id: "u-2002"
+      email_domain: "example.org"
+
+  - role: admin
+    type: cookie
+    cookie: ${ADMIN_COOKIE}
+    note: 只在测 role.escalation 时用
+
+# ── 资源池（IDOR 需要"自己的"和"别人的"）───────────────────────────────
+resources:
+  order_ids:
+    mine: ["1001"]
+    others: ["1002", "1003"]   # 最多 3 个，证明可枚举即可
+  file_ids:
+    mine: ["f-001"]
+    others: ["f-002"]
+
+# ── 带外（盲注/SSRF 用）─────────────────────────────────────────────────
+oast:
+  domain: null                 # 如 abc123.oast.example，interactsh 生成
+  enabled: false
+
+# ── 判定分层配置 ────────────────────────────────────────────────────────
+judge:
+  hard_exclude: true           # 第一层：规则硬排除
+  llm_classify: true           # 第三层：LLM 语义分级
+  arbitration:
+    min_priority: 0.5          # 第四层：进人工队列的阈值
+    daily_limit: 20
+
+# ── 禁写清单（额外兜底，与 scope.deny_paths 叠加）─────────────────────
+write_deny:
+  - /api/pay/*
+  - /api/order/*/refund
+  - /api/user/*/password
+
+# ══════════════════════════════════════════════════════════════════════
+# 反推依据：哪些字段是规则要求的
+#
+# 规则                            需要什么字段
+# ───────────────────────────────  ──────────────────────────────────
+# recon.anon.classify              surface（接口清单）
+# recon.duplicate.impl             surface（接口清单 + 名字相似对）
+# authz.anonymous.access           surface（接口清单）+ 能判 body 形态
+# authz.role.escalation            accounts[user] + accounts[admin]
+# idor.read.cross_tenant           accounts[user_a] + accounts[user_b]
+#                                  + profile（标识画像）
+# idor.param.ownership             accounts[user_a] + resources（ID 池）
+#                                  + profile
+# cors.wildcard.credentialed       surface（跨域接口）
+# exposure.*                       base_url + scope（不需要账号）
+# hdr.* / cookie.*                 base_url（响应头）
+# cmdi/sqli/ssti/xxe               surface + oast（盲注时）
+#
+# 结论：openapi.yaml 只覆盖 surface 一项（约 1/3 的规则）；
+#       剩下 2/3 依赖 accounts / resources / oast，必须这份配置补。
+# ══════════════════════════════════════════════════════════════════════
