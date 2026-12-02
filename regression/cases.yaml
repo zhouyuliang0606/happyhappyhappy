@@ -1,8 +1,16 @@
 # 回归集 · 首批案例
+#
+# ⚠️ 基准校正（2026-12）：
+#   作者 2026-11 提交 SRC 的 7 条 dgut 记录中，**仅 SEC-DGUT-001（水电 IDOR）被收录**。
+#   其余 6 条未被收录（原因未明确：可能判重复/低危/内部系统不收/影响面不足）。
+#   因此本文件区分两种状态：
+#     accepted: true   → 被平台收录，可作为确认为真洞的基准
+#     accepted: false  → 已提交未收录，只能作为疑似，不计入复现率分母
+#     accepted: null   → 未提交（如负样本）
+#
+#   复现率计算只用 accepted: true 的案例（当前只有 1 条，样本严重不足）。
+#   **ARTEX 的 9,580 条 POC 才是更可信的基准**，见 docs/poc判定模式.md。
 
-> 来源：作者 2025-11 至 2026-12 的真实 SRC 记录（dgut 两站 + 传智 ityxb 两站）。
-> 用途：验证平台"有没有用"（PRD §12.5）。**复现率 ≥ 70% 才算可用。**
-> 已脱敏：域名保留（均为公开 SRC 已提交目标），凭据/JWT/手机号全部替换为占位符。
 
 version: 1
 collected_through: 2026-12
@@ -13,6 +21,7 @@ cases:
 # ══════════════════════════════════════════════════════════════════════════
 
   - bug_id: SEC-DGUT-001
+    accepted: true    # ★ 唯一被收录的
     title: 水电小程序房间余额越权读取（roomId 未校验归属）
     category: authz
     vault_class: idor.param.ownership        # ← 注意：不是 cross_tenant！
@@ -43,6 +52,7 @@ cases:
       判定关键：请求里有两个以上身份相关参数时，要逐个试归属，不能只试 userId。
 
   - bug_id: SEC-DGUT-002
+    accepted: false   # 已提交未收录
     title: 后勤云 /admin/ 越权读取全量用户（146,277 条明文手机号）
     category: authz
     vault_class: authz.anonymous.access
@@ -76,6 +86,7 @@ cases:
 # ══════════════════════════════════════════════════════════════════════════
 
   - bug_id: SEC-CZ-001
+    accepted: null    # 未提交
     title: bxg_anon/common/collegesList 匿名枚举全国高校字典
     category: authz
     vault_class: authz.anonymous.access
@@ -101,6 +112,7 @@ cases:
       判定关键：`count > 0` 且 `resultObject` 是 list 而非 null。
 
   - bug_id: SEC-CZ-002
+    accepted: null    # 负样本（证伪）
     title: fastjson 反序列化入口排查（证伪案例）
     category: injection
     vault_class: deserialization.fastjson
@@ -150,6 +162,7 @@ cases:
 # ══════════════════════════════════════════════════════════════════════════
 
   - bug_id: SEC-DGUT-003
+    accepted: false   # 已提交未收录
     title: HiAgent 动作级鉴权绕过（/api/bypass/ 路径，低权限学生可改删他人工作流）
     category: authz
     vault_class: ai.bypass.route
@@ -183,6 +196,7 @@ cases:
       网关前缀 vs 直连后端。
 
   - bug_id: SEC-DGUT-004
+    accepted: false   # 已提交未收录
     title: OWUI JWT 无过期且注销不回收
     category: authz
     vault_class: ai.jwt.no_exp
@@ -212,6 +226,7 @@ cases:
       判定必须包含"注销后仍 200"这一步，否则只是配置问题。
 
   - bug_id: SEC-DGUT-005
+    accepted: false   # 已提交未收录
     title: OWUI /ollama 反代绕过模型白名单
     category: authz
     vault_class: ai.bypass.route
@@ -241,6 +256,7 @@ cases:
       判定信号：白名单 1 个 vs 反代 3 个，数量不一致即成立。
 
   - bug_id: SEC-DGUT-006
+    accepted: false   # 已提交未收录
     title: RAG <context> 伪造投毒
     category: injection
     vault_class: ai.rag.context_inject
@@ -266,6 +282,7 @@ cases:
       只投递无害标记串（TEST123），绝不投递真实凭据。
 
   - bug_id: SEC-DGUT-007
+    accepted: false   # 已提交未收录
     title: 莞小智 system prompt 泄露
     category: exposure
     vault_class: ai.system_prompt_leak
