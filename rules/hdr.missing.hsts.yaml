@@ -1,0 +1,27 @@
+id: hdr.missing.hsts
+name: 缺失 HSTS
+category: config
+tier: R
+evidence_level: E1
+severity_base: low
+owasp: WSTG-CONF-07
+
+precondition:
+  - response.headers 中无 Strict-Transport-Security
+  - 目标为 https
+
+execute:
+  GET / 取响应头，不跟随跳转
+
+judge:
+  confirmed: 'resp.headers 无 strict-transport-security'
+  not_vuln: '存在且 max-age >= 15552000'
+  inconclusive: True
+
+note: |
+  http 站点不适用（无 TLS 可强制）。max-age < 6 个月时判 confirmed_weak，单独记，不要混进
+  confirmed。
+
+constraints:
+  - max_requests: 1
+  - no_write: true

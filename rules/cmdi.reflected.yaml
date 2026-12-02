@@ -1,0 +1,32 @@
+id: cmdi.reflected
+name: 反射型命令注入
+category: injection
+tier: P
+evidence_level: E1         # 回显优先；无回显时降级到 E2 带外
+severity_base: critical
+owasp: WSTG-INPV-12
+
+execute:
+  positions: [query, body, header, path]
+  payloads:
+    - ";id"
+    - "|id"
+    - "$(id)"
+    - "`id`"
+    - "&&id"
+    - "%0aid"
+  variants: 24             # 6 payload × 4 position
+
+judge:
+  confirmed: 'match(resp.body, /uid=\d+\(\w+\)\s+gid=\d+/)'
+  confirmed_oob: 'oast.hit(token)'          # 盲注走带外
+  not_vuln: 'resp.status in (403,404) AND not oast.hit(token)'
+  inconclusive: true
+
+constraints:
+  allowed_commands: [id, whoami, hostname, "echo <rand>"]
+  no_file_write: true
+  no_reverse_shell: true
+  no_download: true
+  oast_token: one_time      # 每个检查项一个独立 token，用完即废
+  max_requests: 24

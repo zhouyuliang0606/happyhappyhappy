@@ -1,0 +1,25 @@
+id: exposure.backup
+name: 备份文件暴露
+category: exposure
+tier: R
+evidence_level: E1
+severity_base: high
+owasp: WSTG-CONF-04
+
+precondition:
+  - 已知站点路径
+
+execute:
+  对已知路径尝试 .bak/.zip/.tar.gz/.sql/.old 后缀（每路径 ≤5 个变体）
+
+judge:
+  confirmed: '200 且 Content-Type 为压缩/二进制/SQL 且 Content-Length > 1024'
+  not_vuln: '404/403'
+  inconclusive: True
+
+note: |
+  只对首页和已知接口路径做，不要全站爆破。返回 200 但为 HTML 时判 inconclusive。
+
+constraints:
+  - max_requests: 15
+  - no_write: true

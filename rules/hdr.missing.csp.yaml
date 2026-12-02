@@ -1,0 +1,25 @@
+id: hdr.missing.csp
+name: 缺失 CSP
+category: config
+tier: R
+evidence_level: E1
+severity_base: low
+owasp: WSTG-CONF-07
+
+precondition:
+  - response.headers 无 Content-Security-Policy
+
+execute:
+  GET 首页，读响应头
+
+judge:
+  confirmed: '无 content-security-policy 且 body 含 <script>'
+  not_vuln: '存在 CSP 且未含 unsafe-inline'
+  inconclusive: True
+
+note: |
+  纯 API 服务（无 HTML 输出）不适用。有 CSP 但含 unsafe-inline/unsafe-eval 时判
+  confirmed_weak，降一档。
+
+constraints:
+  - max_requests: 1

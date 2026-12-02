@@ -1,0 +1,27 @@
+id: sqli.error.based
+name: 报错型 SQL 注入
+category: injection
+tier: P
+evidence_level: E1
+severity_base: critical
+owasp: WSTG-INPV-05
+
+precondition:
+  - 参数可达数据库查询
+
+execute:
+  payloads: ["'", "\"", "') --", "1'", "1)"] × positions[query, body]
+
+judge:
+  confirmed: '响应出现数据库报错特征（SQL syntax/ORA-/MySQL/PostgreSQL/ODBC/Unclosed quotation）'
+  not_vuln: '全部返回业务正常响应或统一错误页'
+  inconclusive: True
+
+note: |
+  必须对比 baseline：同一接口不带 payload 的响应，避免把固定错误页当注入。错误页里出现 'SQL' 但内容固定时判
+  inconclusive。
+
+constraints:
+  - max_requests: 10
+  - no_write: true
+  - no_union: true

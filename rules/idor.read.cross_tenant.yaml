@@ -1,0 +1,42 @@
+id: idor.read.cross_tenant
+name: 跨租户越权读取
+category: authz
+tier: P                    # 只读探测：发的是 GET/HEAD 类请求
+evidence_level: E1         # 回显证据
+severity_base: high
+owasp: WSTG-ATHZ-04
+
+requires:
+  - two_accounts            # 两个不同租户的测试账号
+  - id_profile              # 双方的可识别身份特征（手机尾号/租户ID/内部userId）
+
+precondition:
+  - endpoint 含 id 类参数（id/uid/orderId/userId/uuid/...）
+  - 账号 A、B 属于不同租户
+
+execute:
+  method: [GET, HEAD, PUT, PATCH, DELETE]
+  steps:
+    - a 用自己的 token 请求 a 的资源   -> resp_a   # 基线，期望 200
+    - a 用自己的 token 请求 b 的资源   -> resp_b   # 关键请求
+
+judge:
+  confirmed: >-
+    resp_b.status == 200
+    AND contains(resp_b.body, id_profile.b.phone_tail)
+  vulnerable_soft: >-
+    resp_b.status == 200
+    AND similarity(resp_a.body, resp_b.body) > 0.8
+  not_vuln: resp_b.status in (401, 403, 404)
+  inconclusive: true
+
+note: |
+  返回 200 但 body 为空对象 / 错误页时判 inconclusive，不要判 confirmed。
+  这是本规则最常见的误报来源。
+
+  必须用标识画像（手机尾号 / 租户 ID / 内部 userId）判归属，不能只看状态码。
+  只看状态码会把"200 空对象"误判成越权。
+
+constraints:
+  max_ids: 3                # 最多枚举 3 个 ID，证明可批量化即可，不全量拉
+  no_write: true            # 即使 method 含 PUT/DELETE，也只发不带 body 的探测

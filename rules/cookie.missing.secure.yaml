@@ -1,0 +1,24 @@
+id: cookie.missing.secure
+name: Cookie 缺 Secure
+category: config
+tier: R
+evidence_level: E1
+severity_base: medium
+owasp: WSTG-SESS-02
+
+precondition:
+  - 响应 Set-Cookie 且目标为 https
+
+execute:
+  GET 登录页 / 任意 200 响应，读 Set-Cookie
+
+judge:
+  confirmed: '任一 session 类 cookie 无 Secure 属性'
+  not_vuln: '全部 session cookie 带 Secure'
+  inconclusive: True
+
+note: |
+  只看会话类 cookie（session/sid/token/auth），不要对统计类 cookie 报。多个 cookie 时逐条判。
+
+constraints:
+  - max_requests: 1

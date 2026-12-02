@@ -1,0 +1,25 @@
+id: exposure.git
+name: .git 目录暴露
+category: exposure
+tier: R
+evidence_level: E1
+severity_base: high
+owasp: WSTG-CONF-05
+
+precondition:
+  - 目标为 Web 站点
+
+execute:
+  GET /.git/HEAD → 若 200，再 GET /.git/config
+
+judge:
+  confirmed: "/.git/HEAD 返回 'ref: refs/heads/' 且 /.git/config 可读"
+  not_vuln: '404/403/自定义错误页'
+  inconclusive: True
+
+note: |
+  只看 HEAD 不算，必须读到 config 或 objects 才算确认。WAF 返回 200 但内容是错误页时判 inconclusive。
+
+constraints:
+  - max_requests: 3
+  - no_write: true

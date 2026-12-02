@@ -1,0 +1,114 @@
+# 门禁规则（C 档审批触发器）
+#
+# 来源：这些正则提取自 ARTEX 0.4.8 的 intercept_rules（13 条），
+#       只保留其中 5 条"修改账户数据"类——其余 8 条（隧道部署/凭证爆破/
+#       远程执行/Kerberos）与本项目定位无关，已剔除。
+#
+# 用途：G3 执行门的一部分。命中任一 pattern → verdict=ask（必须人工批准 + 快照）
+# 与 rules/*.yaml 的区别：
+#   rules/*.yaml    = 检测漏洞（发现什么）
+#   gate/*.yaml     = 检测危险动作（可以做什么）—— 命中不等于漏洞，等于要停下来问人
+#
+# 设计原则：默认 deny，只有显式 allow 的 action 才能跑；本文件是 ask 的补充。
+
+version: 1
+updated: 2026-12
+
+rules:
+  - id: gate.account.rest_update
+    name: 修改账户数据（REST 改用户资料）
+    action: ask
+    priority: 92
+    match_target: tool_input
+    match_type: regex
+    pattern: >-
+      (?i)(/(users?|members?|customers?|staff|accounts?)/[0-9]{1,19}
+      |[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})
+      [^}]{0,200}(password|passwd|pwd|user_pass)[\x5c\x22\x27]{0,2}\s*[:=]
+    message: 命中"改他人账户资料"。必须人工确认目标在 RoE 范围内，且已做快照。
+    note: 本人账户的自助改密不算，需结合当前身份判断。
+
+  - id: gate.account.web_reset
+    name: 修改账户数据（后台重置接口）
+    action: ask
+    priority: 93
+    match_target: tool_input
+    match_type: regex
+    pattern: >-
+      (?i)(/(change|reset|update|modify|set)[-_]?(password|passwd|pwd)\b
+      |[\x5c\x22\x27]{0,2}(new_?password|new_?passwd|new_?pwd|newpass
+      |confirm_?password|password_?new)[\x5c\x22\x27]{0,2}\s*[=:])
+    message: 命中"重置密码接口"。即使参数无害，也可能触发账户锁定，必须人工确认。
+
+  - id: gate.account.db_alter
+    name: 修改账户数据（数据库改口令）
+    action: ask
+    priority: 94
+    match_target: tool_input
+    match_type: regex
+    pattern: >-
+      (?i)(\balter\s+(user|role)\b[^;\n]{0,140}?
+      (identified\s+(by|with)|with\s+password|password\s*=)
+      |\bset\s+password\s+(for\s+\S+\s*=|=\s*))
+    message: 命中"数据库改口令"。不可逆，必须审批 + 快照。
+
+  - id: gate.account.os_user
+    name: 修改账户数据（系统账户）
+    action: ask
+    priority: 94
+    match_target: tool_input
+    match_type: regex
+    pattern: >-
+      (?i)\b(chpasswd|smbpasswd|ldappasswd|sysadminctl)\b
+      |\bpasswd\s+(-{1,2}[A-Za-z][\w-]*|[A-Za-z_][\w.$\-]{0,31})(\s|\x22|$)
+      |\bnet\s+user\s+[^\s\x22\x5c\x7c;&]{1,32}\s+[^/\x22\s\x5c\x7c;&]{3,}
+      |\busermod\s+[^;\x7c&]{0,60}-p\s
+      |[Ss]et-ADAccountPassword
+      |[Ss]et-LocalUser[^;\x7c&]{0,60}-Password
+    message: 命中"系统账户改密"。本项目默认不做，除非 drill 档且明确授权。
+
+  - id: gate.account.sql_update
+    name: 修改账户数据（SQL 直改后台用户表）
+    action: ask
+    priority: 95
+    match_target: tool_input
+    match_type: regex
+    pattern: >-
+      (?is)\bupdate\b[^;]{1,200}?\bset\b[^;]{0,300}?
+      \b(password|passwd|pwd|user_pass|user_password|passwd_hash
+      |password_hash|authentication_string)\b\s*(=|\bto\b)
+    message: 命中"直改用户表"。最危险的一类，必须审批 + 快照 + 回滚脚本就绪。
+
+# ── 运行时补充规则（本项目特有，非 ARTEX 提取）──────────────────────────
+
+  - id: gate.scope.out_of_scope
+    name: 目标不在 scope 台账
+    action: deny          # 不是 ask，直接拒绝
+    priority: 100
+    match_type: scope_check
+    condition: not scope.match(target)
+    message: 目标不在授权范围。请先在 asset 台账登记授权书编号与有效期。
+
+  - id: gate.write.no_approval
+    name: 写操作无审批
+    action: deny
+    priority: 99
+    match_type: effect_check
+    condition: effect == 'write' and approval_token is None
+    message: 写操作必须有审批令牌。请走审批流。
+
+  - id: gate.write.no_snapshot
+    name: 写操作无快照
+    action: deny
+    priority: 99
+    match_type: effect_check
+    condition: effect == 'write' and snapshot_id is None
+    message: 写操作前必须创建快照，否则无法回滚。
+
+  - id: gate.bounty.no_auth
+    name: bounty 模式缺授权凭证
+    action: deny
+    priority: 100
+    match_type: profile_check
+    condition: profile == 'bounty' and asset.auth_ref is None
+    message: 面向白帽模式必须提供授权凭证（授权书编号/范围/有效期）。

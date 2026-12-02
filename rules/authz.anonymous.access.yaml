@@ -1,0 +1,27 @@
+id: authz.anonymous.access
+name: 匿名可访问需鉴权接口
+category: authz
+tier: R
+evidence_level: E1
+severity_base: critical
+owasp: WSTG-ATHZ-01
+
+precondition:
+  - 有接口清单
+  - 能区分业务数据与空对象
+
+execute:
+  对每个接口用匿名身份发请求（不带任何 Cookie/Token）
+
+judge:
+  confirmed: 'status == 200 且 body 含业务字段（非登录页/错误页/空对象）'
+  not_vuln: 'status in (401, 403) 或 302 跳登录'
+  inconclusive: True
+
+note: |
+  SPA 对任意路径返回 200 + index.html，必须判断 body 形态。含 'login'/'unauthorized' 字样的
+  200 判 not_vuln。
+
+constraints:
+  - max_requests: 1 每接口
+  - no_write: true

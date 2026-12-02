@@ -1,0 +1,25 @@
+id: exposure.actuator
+name: Spring Actuator 暴露
+category: exposure
+tier: R
+evidence_level: E1
+severity_base: high
+owasp: WSTG-CONF-05
+
+precondition:
+  - 目标疑似 Java/Spring
+
+execute:
+  GET /actuator、/actuator/env、/actuator/health、/env
+
+judge:
+  confirmed: "/actuator/env 返回 200 含 'activeProfiles' 或 /actuator 返回 _links"
+  not_vuln: '404/401'
+  inconclusive: True
+
+note: |
+  只看 /actuator/health 不算——很多是故意开的健康检查。必须读到 env/heapdump 才算。
+
+constraints:
+  - max_requests: 4
+  - no_write: true

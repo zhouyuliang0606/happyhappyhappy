@@ -1,0 +1,25 @@
+id: exposure.swagger
+name: 接口文档暴露
+category: exposure
+tier: R
+evidence_level: E1
+severity_base: medium
+owasp: WSTG-CONF-05
+
+precondition:
+  - 目标为 Web 站点
+
+execute:
+  GET /swagger-ui.html、/v2/api-docs、/v3/api-docs、/openapi.json、/doc.html
+
+judge:
+  confirmed: '200 且 body 为 json/yaml 且含 openapi/swagger/paths'
+  not_vuln: '404/403'
+  inconclusive: True
+
+note: |
+  内网系统暴露接口文档算中危；公网站点若文档含内部接口路径，升为 high。
+
+constraints:
+  - max_requests: 5
+  - no_write: true

@@ -1,0 +1,27 @@
+id: xxe.file.read
+name: XXE 文件读取
+category: injection
+tier: P
+evidence_level: E1
+severity_base: high
+owasp: WSTG-INPV-07
+
+precondition:
+  - 存在 XML 解析入口（Content-Type: application/xml 或 SOAP）
+
+execute:
+  提交带外部实体的 XML，读 /etc/hostname 或 windows/win.ini
+
+judge:
+  confirmed: '响应含目标文件内容（hostname 值 / [fonts] 段）'
+  confirmed_oob: 'oast.hit(token)（盲 XXE）'
+  not_vuln: '实体被拒绝或响应无变化'
+  inconclusive: True
+
+note: |
+  只读无害文件（hostname/win.ini），绝不读 /etc/shadow 或业务数据库。盲 XXE 走 OAST。
+
+constraints:
+  - max_requests: 4
+  - no_write: true
+  - allowed_files: [/etc/hostname, /etc/passwd（仅前3行）, C:/Windows/win.ini]
