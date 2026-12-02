@@ -1,0 +1,146 @@
+# 回归集 · 首批案例
+
+> 来源：作者 2025-11 至 2026-12 的真实 SRC 记录（dgut 两站 + 传智 ityxb 两站）。
+> 用途：验证平台"有没有用"（PRD §12.5）。**复现率 ≥ 70% 才算可用。**
+> 已脱敏：域名保留（均为公开 SRC 已提交目标），凭据/JWT/手机号全部替换为占位符。
+
+version: 1
+collected_through: 2026-12
+cases:
+
+# ══════════════════════════════════════════════════════════════════════════
+# A. 莞工（dgut）—— 两站
+# ══════════════════════════════════════════════════════════════════════════
+
+  - bug_id: SEC-DGUT-001
+    title: 水电小程序房间余额越权读取（roomId 未校验归属）
+    category: authz
+    vault_class: idor.param.ownership        # ← 注意：不是 cross_tenant！
+    found_by: 手工 + agent 辅助
+    found_at: 2026-11-20
+    fixed_at: null                            # 未确认修复
+    severity: medium
+    target: https://zhjn.dgut.edu.cn
+    root_cause: |
+      后端实现了全局授权：userId 必须与会话 JWT 的 userId 一致。
+      但 /wechatData/* 系列同时接收 userId 与 roomId（或 meterId），
+      **校验只覆盖 userId，未校验 roomId/meterId 是否归属该用户**。
+    original_poc: |
+      GET /wechat/wx/wechatData/getLeftValue?userId=<本人>&nodeId=2025001&roomId=H4393
+      → 本人房间余额（对照组）
+
+      GET /wechat/wx/wechatData/getLeftValue?userId=<本人>&nodeId=2025001&roomId=H4394
+      → 他人房间余额，HTTP 200，含 userBalance/remainEletricCapacity/电表号
+    repro_now: |
+      1. 任意学生账号登录取 JWT
+      2. GET getLeftValue，userId 保持本人，roomId 从 H4388 遍历到 H4401
+      3. 检查返回值是否各房间独立（roomId/roomName/余额均不同）
+    expected_rule: idor.param.ownership
+    expected_verdict: confirmed
+    notes: |
+      **这条暴露了规则库的一个盲区**：原设计只有 idor.read.cross_tenant
+      （两个账号交叉访问），测不出"同一账号、只换另一个参数"的情况。
+      判定关键：请求里有两个以上身份相关参数时，要逐个试归属，不能只试 userId。
+
+  - bug_id: SEC-DGUT-002
+    title: 后勤云 /admin/ 越权读取全量用户（146,277 条明文手机号）
+    category: authz
+    vault_class: authz.anonymous.access
+    found_by: 手工（Burp）+ 静态提取
+    found_at: 2026-11-22
+    fixed_at: null
+    severity: critical
+    target: https://logistics.dgut.edu.cn
+    root_cause: |
+      /admin/* 是后台管理接口，但只校验了"是否登录"（任意学生 PHPSESSID 即可），
+      未校验角色。getUserList 等只读接口直接返回全量用户数据。
+    original_poc: |
+      POST /admin/User/getUserList  {"page":1,"page_rows":5000}
+      Cookie: PHPSESSID=<普通学生>
+      → 200，返回全量用户（含明文手机号 146,277 条）
+
+      对照组 P1：无 Cookie → 401（证明认证确实生效）
+    repro_now: |
+      1. 普通学生账号登录取 PHPSESSID
+      2. POST /admin/User/getUserList，page_rows 试探上限（500 / 5000）
+      3. 统计返回条数与字段（是否含手机号/学号/身份证）
+    expected_rule: authz.role.escalation
+    expected_verdict: confirmed
+    notes: |
+      这条的关键是**"认证≠授权"**：接口有登录校验，但没有角色校验。
+      判定不能只看 401/403，要看"普通用户能否拿到管理数据"。
+      另：page_rows 上限本身就是个独立检查项（能一次拉多少）。
+
+# ══════════════════════════════════════════════════════════════════════════
+# B. 传智（ityxb）—— 高校教辅平台教师端
+# ══════════════════════════════════════════════════════════════════════════
+
+  - bug_id: SEC-CZ-001
+    title: bxg_anon/common/collegesList 匿名枚举全国高校字典
+    category: authz
+    vault_class: authz.anonymous.access
+    found_by: agent（vuln-scan）+ 三层来源合并
+    found_at: 2026-11-29
+    fixed_at: null
+    severity: low
+    target: https://tch.ityxb.com/back/
+    root_cause: |
+      /back/bxg_anon/* 本就是匿名接口区，但 collegesList 接受 collegeName 关键词
+      并返回匹配的高校列表，等于把内部高校字典（含 ID）开放给匿名用户枚举。
+    original_poc: |
+      POST /back/bxg_anon/common/collegesList
+      {"collegeName": "河南"}
+      → 200, success=true, resultObject=list, 75 条 / 25,154B
+    repro_now: |
+      1. POST 该接口，body={"collegeName":"<任意省份或高校名片段>"}
+      2. count > 0 且返回对象含 id/name 即成立
+    expected_rule: authz.anonymous.access
+    expected_verdict: confirmed
+    notes: |
+      这一类在矩阵里标 **A1**（匿名可调 + 返回真实数据），区别于 A0（返回空列表）。
+      判定关键：`count > 0` 且 `resultObject` 是 list 而非 null。
+
+  - bug_id: SEC-CZ-002
+    title: fastjson 反序列化入口排查（证伪案例）
+    category: injection
+    vault_class: deserialization.fastjson
+    found_by: agent（vuln-scan）
+    found_at: 2026-11-29
+    fixed_at: null
+    severity: none            # ← 负样本：确认不成立
+    target: https://tch.ityxb.com, https://ep-api.ityxb.com
+    root_cause: |
+      排查 @RequestBody 为 String/Object/Map（无 expectClass）的入口，未找到。
+      tch：根本不绑 body，全部 @RequestParam；
+      ep-api：绑 body 的接口都是 POJO 且带 expectClass。
+    original_poc: |
+      判定手法：Content-Type 分流（fastjson 只在非 application/json CT 下接管）
+      三段递进，每 host 硬上限 10 发。
+      记录：runs/fastjson-search/matrix.tsv（9 列 ts/host/url/ct/body_tag/status/time/size/response）
+    repro_now: |
+      1. 对目标枚举所有 POST 接口
+      2. 每个接口用 Content-Type: text/plain + JSON body 试探
+      3. 观察是否出现 fastjson 特征报错 / autoType 相关响应
+    expected_rule: deserialization.fastjson
+    expected_verdict: not_vuln
+    notes: |
+      **这条是负样本，价值不亚于正样本。** 它验证两件事：
+      ① 平台不会把"发了 payload 没反应"误报成漏洞；
+      ② 平台能写清"为什么不成立"（tch 不绑 body / ep-api 带 expectClass），
+         而不是只说"未发现"。
+
+# ══════════════════════════════════════════════════════════════════════════
+# C. 统计口径
+# ══════════════════════════════════════════════════════════════════════════
+
+# 按类别算复现率，不要算总数（业务逻辑类天然难自动化）：
+#
+#   | 类别            | 案例数 | 合理复现率 |
+#   |-----------------|-------|-----------|
+#   | authz           | 3     | ≥ 70%     |
+#   | injection       | 1     | ≥ 50%     |
+#   | exposure/secret | 0     | —         |
+#   | logic           | 0     | 20–40%    |
+#
+# 首批 4 条（3 正 1 负）样本偏小，目标补到 15–30 条后再算总账。
+# 采集优先级：代码审计 > SRC 报告 > 线上事件 > 外部渗透报告

@@ -1,0 +1,62 @@
+id: recon.anon.classify
+name: 匿名接口四分类（A0 / A1 / C0 / X）
+category: authz
+tier: R
+evidence_level: E1
+severity_base: info
+owasp: WSTG-ATHZ-01
+
+# 来源：传智 ityxb 实战矩阵（runs/anon-matrix.tsv 的 cls 列）。
+# 目的：把"匿名返回 200"拆成四类，只让 A1 出 finding，压掉 80% 噪音。
+
+requires:
+  - endpoint_list
+
+precondition:
+  - 已获得接口清单（来自 01-recon-surface）
+
+execute:
+  step_0_baseline:
+    desc: 先采随机路径基线（关键，没有这一步会误判）
+    cmd: GET /<随机字符串>
+    record: [status, bytes, body_sha256]
+  step_1_probe:
+    desc: 对每个接口用匿名身份发请求（不带任何 Cookie/Token）
+    params_policy: |
+      依次尝试三种参数形态，命中即停：
+        1. 空参数
+        2. 最小合理值（按 JS 调用点补）
+        3. 业务关键词（如 collegeName=北京）
+  step_2_classify:
+    desc: 按判定顺序分类（顺序不可换）
+
+judge:
+  # 按顺序匹配，命中即止
+  X_undeployed: >-
+    status == baseline.status AND bytes == baseline.bytes
+    AND body_sha256 == baseline.body_sha256
+  C0_guarded: >-
+    success == false AND errorMessage 非空
+    （cookie没值 / 参数错误 / 验证码错误 / 系统繁忙）
+  A0_empty: >-
+    success == true AND resultObject 是 list AND count == 0
+  A1_realdata: >-
+    success == true AND count > 0
+  inconclusive: true
+
+note: |
+  **X 类（未部署）是最容易被误判的。**
+  框架对任意路径返回统一的 200 + 错误 JSON，如果不做基线对比，
+  你会把几十个"未部署"接口当成"匿名可调"，清单全是噪音。
+
+  判定顺序必须是 X → C0 → A0 → A1，因为 X 的响应也可能带 errorMessage。
+
+  只有 A1 出 finding（匿名可调 + 返回真实数据）。
+  A0 进矩阵但不出报告（无数据泄露）。
+  C0 记录但不算漏洞（可能被绕过，但本次未绕过）。
+  X 直接丢弃。
+
+constraints:
+  max_requests: 接口数 × 1
+  no_write: true
+  baseline_required: true    # 没有基线不许判 X 类
