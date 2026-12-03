@@ -1,6 +1,19 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v0.8 ｜ 状态：待评审
+> 版本 v1.0 ｜ 状态：待评审
+>
+> **v1.0 变更**（探索架构：开放式但终点固定）：
+> §4.1 加 W4 探索模块、§4.2 改为"不做利用与后渗透"并点明"探索空间与红队一致"；
+> §15 新增 15.13 探索循环（候选四来源 + expected_value 排序）、15.14 intent 模型
+> （**只有四类 kind，没有 exploit/escalate/lateral/persist**）、15.15 证明即止
+> （分界线在验证之后 + 四条理由）、15.16 停止条件六条、15.17 与 ARTEX 对照（抄哪停哪）。
+> §8 加 intent 表。
+>
+> **v0.9 变更**（新增执行中干预：插话）：
+> §5.8 新增——§5.7 是判定后仲裁（裁判），本节是执行中干预（指挥）。
+> 含三步机制（暂停→注入→恢复）、两级中断（软插话/硬叫停）、
+> 七条状态检查、消息四约束、intervention 审计表（含 effect 回填）。
+> §8 加 intervention 表。
 >
 > **v0.8 变更**（TS + Python 双栈，端口改 5090）：
 > §9 技术选型改为双栈——Node 管状态（Fastify + TS：队列/状态/DB/报告/UI），
@@ -113,9 +126,12 @@
 | W1 建面 | OpenAPI 解析、路由表 vs 前端调用差集（**影子接口**）、bundle 提取、指纹 |
 | W2 验证 | 权限矩阵（4 身份）、敏感信息（配置/泄露/密钥）、参数注入（SQLi/SSTI/命令/XXE）、IDOR 双账号差分、上传探针、CORS/JWT |
 | W3 推演 | finding 关系图、链枚举、链式定级、锚点抽样验证 |
+| **W4 探索** | **主 agent 开放式探索循环**（§15.13）：候选生成 → 排序 → 派 intent → judge → 更新。**单目标、多角度、开放式**，与 bounty 是同一个引擎 |
 | 输出 | 报告（MD + JSON）、覆盖率账本、finding 复测脚本 |
-| 基建 | scope 闸门、限速、证据落盘、任务状态机 |
+| 基建 | scope 闸门、限速、证据落盘、任务状态机、intent 图 |
 | **Profile** | **selfcheck（自测）与 bounty（面向白帽）两套默认参数，共用同一内核**（见 §5.5） |
+
+**探索是开放式的，但终点固定在“证明”——分界线见 §15.15。**
 
 ### 4.2 MVP 不包含
 
@@ -123,12 +139,16 @@
 |---|---|
 | C2 / 隧道 / webshell / 载荷托管 | 超出"验证"定位 |
 | 子域枚举 / 内网扫描 / AD 横向 | 目标是自己已知的 Web 应用 |
-| 真实攻击链（打穿） | 不可复现，无法进门禁 |
+| **利用与后渗透**（exploit / 提权 / 横向 / 持久化） | **终点在证明，不在拿下**。证据齐全即停，见 §15.15 |
 | 破甲提示词 | 判定交给规则，不需要模型自由发挥 |
 | 自更新 / 卡密 / 设备绑定 | 内部产品 |
 | 多租户 / 计费 | 单机版，一人一实例 |
 | **用户系统 / 登录 / RBAC**（v0.7） | 单机部署，监听 127.0.0.1；自己写登录反而是攻击面 |
 | **SaaS 化 / 云托管**（v0.7） | 分发形态是"拿到代码自己 docker run" |
+
+> **注意区分：不做“利用”，但做“开放式探索”。**
+> 探索空间与红队一致（一个目标、多角度、开放式），只是**终点不同**：
+> 红队打到拿到权限，我们打到证据齐全。
 
 ---
 
@@ -339,6 +359,135 @@ arbitration_pack:
 | L3 写操作 / Critical | 负责人 + 授权人 |
 | `both_wrong` 新增判定维度 | 规则维护者 |
 
+### 5.8 执行中干预：插话（v0.9 新增）
+
+> §5.7 是**判定后**的仲裁（这个结论成不成立）。
+> 本节是**执行中**的干预（要不要继续这么跑）。
+> **两者不能合并成一个队列**：一个是裁判，一个是指挥。
+
+#### 为什么需要
+
+跑一次 30 分钟的扫描，中途会出现三种情况：
+
+| 情况 | 例子 | 不干预的后果 |
+|---|---|---|
+| **跑偏** | 在测 `/api/user` 的参数，但真正有价值的是 `/api/admin` | 30 分钟后发现方向错了，白跑 |
+| **有新信息** | 你刚拿到账号 B 的 token，能验证越权了 | 只能等这轮跑完再开一轮 |
+| **紧急叫停** | 发现某接口是写操作，会改生产数据 | 已经打出去了 |
+
+#### 三个干预时机（对照）
+
+| 时机 | 动作 | 状态 |
+|---|---|---|
+| **执行中** | 插话（本节） | `running` → `paused` → 注入 → `running` |
+| **判定后** | 仲裁（§5.7） | `pending_arbitration` → 人裁决 → 落库 |
+| **报告前** | 出报告门禁 | 存在未决仲裁则阻塞 |
+
+#### 插话机制（三步）
+
+```
+① 暂停：run 到达检查点，状态转 paused
+② 注入：人类消息作为 user turn 追加到消息序列
+③ 恢复：从检查点继续，模型看到新消息
+```
+
+**检查点选在哪**：每个 check 开始前。
+
+```python
+for check in checks:
+    # ── 检查点：这里可以插话 ──
+    if msg := queue.pop():
+        messages.append({"role": "user", "content": msg.text})
+        state.paused = False
+
+    # 硬中断检查
+    if state.abort_requested:
+        break
+
+    result = run_check(check)
+```
+
+**不在 check 中间插话**——一个 check 是一次 HTTP 往返，只有几百毫秒，拆开代价大于收益。
+
+#### 两级中断
+
+| 级别 | 语义 | 生效时机 | 实现 |
+|---|---|---|---|
+| **软插话** | 追加要求 / 提供信息 / 纠偏 | 下一个 check 前 | 消息入队，检查点消费 |
+| **硬叫停** | 立即停，别再发任何请求 | 当前 check 完成后立刻退出 | 标志位 + 批内循环检查 |
+
+```python
+class Interrupt:
+    mode: Literal["soft", "hard"]
+    reason: str
+    text: str = ""          # soft 必填，hard 可空
+```
+
+**hard 模式也要等当前请求结束**——不能中途掐断 TCP，那会留下半开的连接和不确定的目标状态。
+
+#### 状态检查（七条，拒绝时要给人明确原因）
+
+| 状态 | 允许插话 | 理由 |
+|---|---|---|
+| `running` | ✅ | 正常路径 |
+| `paused` | ✅（直接注入） | 已经在等你了 |
+| `queued` | ❌ | 还没开始，改配置就行 |
+| `settling`（收尾中） | ❌ | 结果正在落库 |
+| `deleting` | ❌ | 正在删 |
+| `done` / `failed` / `timeout` | ❌ | 终态，走"重开"路径不是"插话" |
+| **只读继承的 run** | ❌ | 通过继承来的上下文不允许反向影响源 |
+
+**每条拒绝都要带中文原因**，例如"任务正在收尾，无法插话"，而不是笼统的 409。
+
+#### 消息约束
+
+| 约束 | 值 | 理由 |
+|---|---|---|
+| 单条长度 | ≤ 4000 字符 | 防止把整段报告粘进去占满上下文 |
+| 单轮最多插话 | 3 条 | 防止把 agent 变成聊天机器人 |
+| 总插话次数 | ≤ 10 次/run | 防止人把整个流程手动跑完 |
+| `request_id` | 1-128 位，`[A-Za-z0-9._:-]` | 幂等去重 |
+
+#### 插话内容写进审计
+
+每次插话落 `intervention` 表（结构见 §8），除常规字段外有两条关键字段：
+
+| 字段 | 作用 |
+|---|---|
+| `at_step` | 在哪个 step 前插入的——复现时能还原"当时它正要做什么" |
+| **`effect`** | 后续行为是否改变（人工回填） |
+
+**`effect` 是最重要的字段**：插话之后结果有没有变好？
+
+```
+10 次插话，8 次没影响 → agent 本来就对，你该少插手
+10 次插话，8 次纠了偏 → 说明检查点选得准，或者 agent 的规划有问题
+```
+
+**没有这个字段，插话就是"感觉有用"**——说不清是帮了忙还是添了乱。
+
+#### 与 ARTEX 的差异
+
+| 项 | ARTEX（RuoJi6 版） | 本项目 |
+|---|---|---|
+| 架构 | web 服务 + worker 池 | 单机单进程 + 顺序执行 |
+| 插话实现 | 独立 goroutine（池满也能插） | 检查点轮询（无池竞争问题） |
+| 持久化 | 内存态，重启即丢 | 落 `intervention` 表（可回溯） |
+| 粒度 | 单个 intent | 单个 step |
+| 只读继承 | 拒绝插话 | 同 |
+
+**我们比它简单**（没有并发池），但多两样：**持久化**和**效果回填**。
+
+#### 验收（v0.9 新增）
+
+- [ ] 跑一个 5 分钟的 run，在第 2 分钟插话"跳过 /api/pay"，第 3 分钟起生效
+- [ ] hard 模式下，插话后不再发出任何新请求（当前请求允许完成）
+- [ ] 七种状态的拒绝都返回明确中文原因，不是笼统 409
+- [ ] 单轮插话超过 3 条时拒绝，并说明原因
+- [ ] 每次插话写入 `intervention` 表，含 `at_step`
+- [ ] 插话不破坏幂等：同一 `request_id` 重复提交只生效一次
+- [ ] 终态 run 插话被拒，但可以通过"重开"路径（`resume_or_reopen`）处理
+
 ---
 
 ## 6. 功能需求
@@ -448,7 +597,7 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 
 ---
 
-## 8. 数据模型（14 张表）
+## 8. 数据模型（21 张表）
 
 ```sql
 project(id, name, env, created_at)
@@ -527,6 +676,27 @@ llm_record(                     -- 全量调用记录（§15.8）
   id, run_id, task_id, worker,
   model, input_tokens, output_tokens, cached_tokens,
   input_summary, output_summary, duration_ms, ts
+)
+
+intent(                         -- 探索意图（§15.14）
+  id, run_id, parent_id,        -- parent 支持链式派生
+  kind,                         -- verify | explore | chain | retest（只有四类）
+  target, params, hypothesis, expected_evidence,
+  priority,                     -- expected_value
+  status,                       -- proposed|running|done|failed|abandoned|blocked
+  depth,                        -- 链深度，上限 3
+  budget_requests, used_requests,
+  finding_id, created_by, ts
+)
+
+intervention(                   -- 执行中插话（§5.8）
+  id, run_id,
+  mode,                         -- soft | hard
+  text, reason,
+  at_step,                      -- 在哪个 step 前插入
+  by, ts,
+  effect,                       -- 后续行为是否改变（人工回填，评估干预价值）
+  request_id                    -- 幂等去重
 )
 
 side_question(                  -- 中途反问（§15.7，独立预算）
@@ -1019,6 +1189,153 @@ Context breakdown:
 
 ---
 
+### 15.13 探索循环：开放式，但终点固定（v1.0 新增）
+
+> **探索空间与红队一致**：一个目标、多角度、开放式。
+> **差别只在终点**：红队打到拿到权限，我们打到证据齐全就停。
+> 所以主 agent 的决策循环不能省——但它的候选池里没有"利用"这类条目。
+
+```
+while not should_stop(state):
+    cands  = propose(state)          # ① 候选生成（四来源）
+    cands  = score(cands)            # ② 排序（expected_value）
+    it     = pick_top(cands)         # ③ 取 top-1 生成 intent
+    raw    = dispatch(it)            # ④ 派给 worker（并行 3-5）
+    verdict= judge(raw.candidates)   # ⑤ 判定（工具，不是 agent）
+    apply(it, verdict)               # ⑥ 更新状态 + 生成 next_hints
+write_report(state)
+```
+
+#### ① 候选生成的四个来源
+
+| 来源 | 具体 | 怎么算 |
+|---|---|---|
+| **未测面** | `surface` 里 `count>0` 且未测的接口 | 按 count × 数据价值 |
+| **next_hints** | 已 confirmed 的 finding 指向的同族接口 | 继承父 finding 的分数 |
+| **未覆盖参数** | `surface_node` 里没试过的参数组合 | 按参数敏感度（id/uid/owner 优先） |
+| **可串联链** | `finding_relation` 里"A + B 影响更大" | 按链增益 |
+
+**注意第四个来源**：链是"两条 finding 组合后影响更严重"，不是"用 A 打 B"。
+
+#### ② 排序公式
+
+```
+expected_value = 面价值 × 可达性 × 新颖度 × 历史成功率
+
+面价值      = 该接口能拿到的数据量级（count / 是否含身份字段）
+可达性      = 1.0 匿名 / 0.8 单账号 / 0.5 双账号 / 0.2 管理员
+新颖度      = 1.0 未测 / 0.5 部分测 / 0.1 测过同类
+历史成功率  = action_catalog.hit_count / (hit + false_positive)   ← 有数据后才有，默认 0.5
+```
+
+**这个公式同时是 bounty 的 `submittable` 的前身**——探索时用期望值，出报告时用实测值。
+
+### 15.14 intent 模型：四类，没有第五类
+
+```sql
+intent(
+  id, run_id, parent_id,        -- parent 支持链式派生
+  kind,                         -- ★ verify | explore | chain | retest
+  target, params,
+  hypothesis,                   -- "只校验存在性，不校验归属"
+  expected_evidence,            -- "响应含他人 userId"  ← 派任务时就说清什么算成立
+  priority,                     -- expected_value
+  status,                       -- proposed|running|done|failed|abandoned|blocked
+  depth,                        -- 链深度，上限 3
+  budget_requests, used_requests,
+  finding_id,                   -- 产出
+  created_by,                   -- agent | human
+  ts
+)
+```
+
+**`kind` 只有四类：**
+
+| kind | 干什么 | 对应 ARTEX |
+|---|---|---|
+| `verify` | 验证一个已有假设 | 同 |
+| `explore` | 探索一个未测面 | 同 |
+| `chain` | 串联两条 finding 证明影响更大 | 同 |
+| `retest` | 复测已修复的 | 同 |
+| ~~`exploit`~~ | — | ❌ **不存在** |
+| ~~`escalate`~~ | — | ❌ **不存在** |
+| ~~`lateral`~~ | — | ❌ **不存在** |
+| ~~`persist`~~ | — | ❌ **不存在** |
+
+**后四类不存在，是"抄到哪停"的代码级体现——写不出来，就做不了。**
+
+### 15.15 证明即止：分界线在"验证之后"
+
+```python
+def on_confirmed(finding, intent):
+    """确认之后只允许两种后续：同族验证 或 补证。永远不生成利用类 intent。"""
+
+    # ① 证据够 → 该方向终止
+    if finding.evidence_level in ("E1", "E2"):
+        intent.status = "done"
+        # 只生成"同族验证"候选
+        return [make_verify_intent(sib) for sib in same_family(intent.target)]
+
+    # ② 证据不够 → 生成补证 intent（不是继续打）
+    return [make_verify_intent(intent.target,
+                               expected_evidence=strengthen(finding))]
+```
+
+#### 与红队的环节对照
+
+| 环节 | 红队 / ARTEX | 本项目 | 说明 |
+|---|---|---|---|
+| 信息收集 | ✅ | ✅ | 抄 |
+| 漏洞发现 | ✅ | ✅ | 抄 |
+| 验证 | ✅ | ✅ | 抄（但用 judge 工具） |
+| **利用** | ✅ | ❌ | **停在这里** |
+| 提权 | ✅ | ❌ | — |
+| 横向移动 | ✅ | ❌ | — |
+| 持久化 | ✅ | ❌ | — |
+| 目标达成 | ✅ | ❌ | — |
+
+#### 为什么不往下打（四条理由）
+
+| 理由 | 说明 |
+|---|---|
+| **定位** | 自测平台不是红队。客户要的是"修什么"，不是"你能拿走什么" |
+| **可复现** | 利用步骤依赖环境（版本/配置/权限），证明步骤不依赖 |
+| **法务** | 读更多数据、提权、横向都超出"验证"的授权范围 |
+| **客户价值** | "你有 IDOR"比"我拿到了 10 万条数据"更容易被接受和修复 |
+
+### 15.16 停止条件（六条，缺一不可）
+
+```python
+def should_stop(state):
+    return any([
+        not state.open_intents(),                       # ① 没候选了
+        state.consecutive_no_finding >= 5,              # ② 连续 5 次无新发现 ★
+        state.coverage.high_value == 100,                # ③ 高价值面全覆盖
+        state.budget.requests_used >= config.budget,     # ④ 预算耗尽
+        state.max_depth_reached and not state.open_intents(),
+        state.human_abort,                               # ⑥ 人工叫停
+    ])
+```
+
+**② 是最关键的一条。** 没有它，开放式探索会变成"永远再试一个参数"。
+
+每条停止都要记 `terminal_reason`，报告里告诉用户"为什么停、下一步可以做什么"（参考 ARTEX 的 `terminalreason.go`：每个原因配 label + hint）。
+
+### 15.17 与 ARTEX 的架构对照（抄哪、停哪）
+
+| 环节 | ARTEX 0.4.8 / RuoJi6 | 本项目 | 决定 |
+|---|---|---|---|
+| 探索图（intent→node→finding） | ✅ 双图 | ✅ 单图 | **抄结构** |
+| 候选排序 | ✅ | ✅ | **抄** |
+| 停止条件 | ✅ TerminalReason | ✅ 六条 | **抄** |
+| 多角度（面×洞型×参数×链） | ✅ | ✅ | **抄** |
+| 人工干预 | ✅ 七层 | 插话 + 仲裁 | **抄核心三样** |
+| 11 个角色 | ✅ | ❌ 2 个 | **不抄** |
+| verifier 作为 agent | ✅ | ❌ judge 工具 | **不抄** |
+| exploit / escalate / lateral | ✅ | ❌ intent 里不存在 | **停** |
+| 破甲提示词 | ✅ | ❌ | **不抄** |
+| 卡密 + 反调试 | ✅ | ❌ | **不抄** |
+
 ## 16. 部署形态：单机版（v0.7 新增）
 
 > 分发方式：**拿到代码，`docker compose up`，浏览器打开就用。**
@@ -1301,3 +1618,5 @@ constraints:
 | v0.6 | — | **Agent 架构与记忆**：新增 §15（三层记忆+归档可回读/5节点管线/成对保护/阈值配置/角色砍到 3 个/状态机/sidequestion/llmrec/llmpool/上下文面板）；§8 加 message/archive/llm_record/side_question 四表；§15.12 加 7 条验收 |
 | v0.7 | — | **定为单机版**：§4.2 砍掉用户系统/登录/RBAC/SaaS；§9 技术选型定案（Python 3.11 + FastAPI + Vue 3 + SQLite 默认 + Docker）+ core/api/web 分层红线；新增 §16 部署形态（两容器 / 127.0.0.1 无认证 / 三卷 / 镜像预算 / 6 条验收） |
 | v0.8 | — | **TS + Python 双栈**：§9 改为 Node 管状态（Fastify+TS）+ Python 管计算（无状态 CLI+JSONL）；三条架构红线；端口 8000→5090；deploy 改双 runtime 多阶段构建 |
+| v0.9 | — | **执行中干预（插话）**：新增 §5.8（三步机制 / 软硬两级中断 / 七条状态检查 / 消息四约束 / intervention 表含 effect 回填）；§8 加 intervention 表；与 §5.7 仲裁明确区分（指挥 vs 裁判） |
+| v1.0 | — | **探索架构**：§4.1 加 W4、§4.2 改为"不做利用与后渗透"；§15.13 探索循环（候选四来源 + expected_value）、§15.14 intent 四类、§15.15 证明即止（分界线在验证之后）、§15.16 停止条件六条、§15.17 抄哪停哪对照；§8 加 intent 表 |
