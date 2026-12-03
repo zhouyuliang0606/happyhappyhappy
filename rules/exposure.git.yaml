@@ -1,5 +1,6 @@
 id: exposure.git
-name: .git 目录暴露
+name: 源码管理目录（.git）暴露
+label: .git 源码目录探测
 category: exposure
 tier: R
 evidence_level: E1
@@ -9,16 +10,25 @@ owasp: WSTG-CONF-05
 precondition:
   - 目标为 Web 站点
 
-execute:
-  GET /.git/HEAD → 若 200，再 GET /.git/config
+request:
+  method: GET
+  path: /.git/HEAD
 
 judge:
-  confirmed: "/.git/HEAD 返回 'ref: refs/heads/' 且 /.git/config 可读"
-  not_vuln: '404/403/自定义错误页'
-  inconclusive: True
+  strategy: body_signature
+  params:
+    item_name: .git 源码目录
+    body_prefix: "ref: refs/"
+    large_threshold: 4096
+    confirm_reason: 外部可直接读取 /.git/HEAD 文件，攻击者可能借此还原整个网站源代码。
+  confirmed: "/.git/HEAD 返回 200 且以 'ref: refs/' 开头"
+  not_vuln: '404/410 或命中归一化基线模板'
+  inconclusive: true
+
+advice: 立即在 Nginx / CDN 中屏蔽 /.git 路径访问（直接返回 404），并排查代码仓库是否包含过账号密码或密钥。
 
 note: |
-  只看 HEAD 不算，必须读到 config 或 objects 才算确认。WAF 返回 200 但内容是错误页时判 inconclusive。
+  WAF 返回 403/424/503 时判 inconclusive，不静默判安全。非 200 且大体积不同模板响应判 inconclusive。
 
 constraints:
   - max_requests: 3

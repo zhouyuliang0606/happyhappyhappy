@@ -1,26 +1,35 @@
 id: hdr.missing.hsts
-name: 缺失 HSTS
+name: 未启用强制加密访问（HSTS）
+label: 首页安全响应头检查
 category: config
 tier: R
 evidence_level: E1
-severity_base: low
+severity_base: medium
 owasp: WSTG-CONF-07
 
 precondition:
   - response.headers 中无 Strict-Transport-Security
   - 目标为 https
 
-execute:
-  GET / 取响应头，不跟随跳转
+request:
+  method: GET
+  path: "{target}"
 
 judge:
+  strategy: header_required
+  params:
+    header: strict-transport-security
+    display_name: 强制加密访问（HSTS）
+    https_only: true
+    missing_reason: 网站未告诉浏览器“以后必须全程加密访问”，用户在公共 Wi-Fi 等不安全网络下可能被降级劫持会话。
   confirmed: 'resp.headers 无 strict-transport-security'
-  not_vuln: '存在且 max-age >= 15552000'
-  inconclusive: True
+  not_vuln: '存在 Strict-Transport-Security 或目标为 http'
+  inconclusive: true
+
+advice: 在网关或 Web 服务器（如 Nginx / CDN）的 HTTPS 响应头中增加 Strict-Transport-Security，例如 max-age=31536000; includeSubDomains。
 
 note: |
-  http 站点不适用（无 TLS 可强制）。max-age < 6 个月时判 confirmed_weak，单独记，不要混进
-  confirmed。
+  http 站点不适用（无 TLS 可强制）。被 WAF 拦截（403/503）时判 inconclusive，不误报。
 
 constraints:
   - max_requests: 1

@@ -303,3 +303,83 @@ cases:
     expected_verdict: confirmed
     notes: |
       定级看泄露内容：只有"你是助手"不算；含内部接口/工具清单/业务规则 → Low。
+
+# ══════════════════════════════════════════════════════════════════════════
+# E. 引擎校准回归案例（A1 / A2 / A3 / B3）
+# ══════════════════════════════════════════════════════════════════════════
+
+  - bug_id: REG-ENGINE-A1
+    accepted: null    # 引擎完整性约束
+    title: 跨站重定向不得污染同一 run 的 host 归属
+    category: exposure
+    vault_class: engine.host_consistency
+    found_by: 校准核查（2026-12）
+    found_at: 2026-12-03
+    fixed_at: 2026-12-03
+    severity: none
+    target: https://www.aliyun.com
+    root_cause: |
+      record_probe 曾用跟完重定向后的 final_url 覆盖原始 url，导致同一 run 中出现
+      www.aliyun.com 与 www.alibabacloud.com 两个 host，破坏基线与证据归属断言。
+    original_poc: |
+      GET https://www.aliyun.com/ → 302 → https://www.alibabacloud.com/
+      要求：Evidence.url 与 Evidence.host 保持原始目标，跳转结果写入 final_url 与 redirect_chain。
+    repro_now: |
+      1. 跑 https://www.aliyun.com
+      2. 统计 runs/<run>/evidence/*.json 中 Evidence.host 的去重个数
+      3. 必须严格等于 1，且 ev-001.redirect_chain 长度 >= 2
+    expected_rule: hdr.missing.hsts
+    expected_verdict: confirmed
+    notes: |
+      同时覆盖 A2（必须跟随重定向，所有判定基于终点响应 final_url）。
+
+  - bug_id: REG-ENGINE-A3
+    accepted: null    # 负样本（防 inconclusive 噪音墙）
+    title: 大体积动态 404（路径回显/traceid/二级路由模板）不得刷屏 inconclusive
+    category: authz
+    vault_class: engine.baseline_normalize
+    found_by: 校准核查（2026-12）
+    found_at: 2026-12-03
+    fixed_at: 2026-12-03
+    severity: none
+    target: https://github.com, https://www.aliyun.com
+    root_cause: |
+      仅用原始 body sha256 对比基线时，路径回显（github 二级 223KB 404）或动态 traceid
+      （aliyun 43KB 404）会导致每次探测 sha256 都不同，使 A3 规则把所有 404 都判成 inconclusive。
+    original_poc: |
+      GET https://github.com/api/admin → 404, 223KB HTML（二级路径模板）
+      GET https://www.aliyun.com/.env  → 404, 43KB HTML（含动态 traceid）
+      反例：404 + SQL syntax 报错页（即使长度与正常 404 差 < 1%）→ 必须仍判 inconclusive。
+    repro_now: |
+      1. 基线采集 3 个一级随机路径 + 1 个二级随机路径，计算 norm_sha256
+      2. 跑 github.com / aliyun.com → 正常 404 必须判 not_vuln
+      3. 跑本地 404 + SQL 报错页模拟 → 必须判 inconclusive（不被 5% 长度容差吞掉）
+    expected_rule: authz.anonymous.access
+    expected_verdict: not_vuln
+    notes: |
+      三个机制缺一不可：Body 归一化（norm_sha256）+ 双深度模板 + 报错堆栈特征反保护。
+
+  - bug_id: REG-ENGINE-B3
+    accepted: null    # 负样本反证（防“假通过”）
+    title: 负样本自检必须调用真实判定器，不能只比对基线
+    category: exposure
+    vault_class: meta.negative.control
+    found_by: 校准核查（2026-12）
+    found_at: 2026-12-03
+    fixed_at: 2026-12-03
+    severity: none
+    target: local-mock
+    root_cause: |
+      如果负样本只检查 is_baseline_like 而未调用真实规则判定器，即使把 exposure.git
+      硬编码为 confirmed，负样本依然会“通过”，沦为摆设。
+    original_poc: |
+      临时将 judge_git 替换为恒返回 ("confirmed", ...)，运行 meta.negative.control
+      → 必须返回 inconclusive 且指明 exposure.git 误报，不得返回 not_vuln。
+    repro_now: |
+      1. 抽出纯函数 judge_git / judge_env 供规则与负样本共用
+      2. 反证测试中强制 judge_git 返回 confirmed
+      3. 断言 meta.negative.control.verdict != "not_vuln"
+    expected_rule: meta.negative.control
+    expected_verdict: not_vuln
+    notes: |
+      反证测试通过后，负样本才真正具备“防误报体检项”的证明力。

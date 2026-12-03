@@ -1,5 +1,6 @@
 id: hdr.missing.csp
-name: 缺失 CSP
+name: 未配置内容安全策略（CSP）
+label: 首页 CSP 响应头检查
 category: config
 tier: R
 evidence_level: E1
@@ -7,19 +8,29 @@ severity_base: low
 owasp: WSTG-CONF-07
 
 precondition:
-  - response.headers 无 Content-Security-Policy
+  - 目标返回含脚本的 HTML 页面
 
-execute:
-  GET 首页，读响应头
+request:
+  method: GET
+  path: "{target}"
 
 judge:
+  strategy: header_required
+  params:
+    header: content-security-policy
+    display_name: 内容安全策略（CSP）
+    https_only: false
+    require_html_script: true
+    missing_reason: 页面包含可执行脚本但未配置 Content-Security-Policy 响应头，一旦出现 XSS 漏洞将缺乏浏览器层拦截兜底。
   confirmed: '无 content-security-policy 且 body 含 <script>'
-  not_vuln: '存在 CSP 且未含 unsafe-inline'
-  inconclusive: True
+  not_vuln: '存在 CSP 或非含脚本的 HTML 页面'
+  inconclusive: true
+
+advice: 在网关或 Web 服务器中为 HTML 响应增加 Content-Security-Policy 头，限制脚本与资源仅能从受信任域名加载。
 
 note: |
-  纯 API 服务（无 HTML 输出）不适用。有 CSP 但含 unsafe-inline/unsafe-eval 时判
-  confirmed_weak，降一档。
+  纯 API 服务（无 HTML 输出）不适用。复用 header_required 策略，无需额外编写代码。
 
 constraints:
   - max_requests: 1
+  - no_write: true

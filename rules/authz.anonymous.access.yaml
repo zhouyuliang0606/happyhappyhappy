@@ -1,27 +1,46 @@
 id: authz.anonymous.access
-name: 匿名可访问需鉴权接口
+name: 敏感接口允许匿名未授权访问
+label: 敏感接口匿名访问探测
 category: authz
-tier: R
+tier: P
 evidence_level: E1
 severity_base: critical
 owasp: WSTG-ATHZ-01
 
 precondition:
-  - 有接口清单
-  - 能区分业务数据与空对象
+  - 有接口路径列表（支持 --auth-path 覆盖）
+  - 能区分业务数据与空对象/登录页
 
-execute:
-  对每个接口用匿名身份发请求（不带任何 Cookie/Token）
+request:
+  method: GET
+  paths:
+    - /api/admin
+    - /rest/admin/application-configuration
+    - /api/Users
 
 judge:
-  confirmed: 'status == 200 且 body 含业务字段（非登录页/错误页/空对象）'
-  not_vuln: 'status in (401, 403) 或 302 跳登录'
-  inconclusive: True
+  strategy: anonymous_json_api
+  params:
+    large_threshold: 4096
+    deny_hints:
+      - login
+      - signin
+      - unauthorized
+      - unauthenticated
+      - forbidden
+      - 请登录
+      - 未登录
+      - 未授权
+      - 无权限
+  confirmed: 'status == 200 且 body 为非空 JSON 业务对象（非登录页/错误页/空对象）'
+  not_vuln: 'status in (401, 403)、跳登录页、404/基线模板或返回 HTML'
+  inconclusive: true
+
+advice: 在服务端为该接口强制加上登录态校验与角色权限校验，未登录请求统一返回 401/403，不要仅靠前端隐藏入口。
 
 note: |
-  SPA 对任意路径返回 200 + index.html，必须判断 body 形态。含 'login'/'unauthorized' 字样的
-  200 判 not_vuln。
+  SPA 对任意路径返回 200 + index.html，必须判断 body 形态。含 'login'/'unauthorized' 字样的 200 判 not_vuln。
 
 constraints:
-  - max_requests: 1 每接口
+  - max_requests: 5
   - no_write: true
