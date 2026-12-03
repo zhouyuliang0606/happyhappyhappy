@@ -144,6 +144,10 @@ CREATE INDEX idx_decision_deny ON decision(run_id) WHERE verdict <> 'allow';
 CREATE TABLE evidence (
     id          BIGSERIAL PRIMARY KEY,
     run_id      BIGINT NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    -- v1.2 身份层：探测单元归属 + 身份标记（越权判定的数据基础）
+    probe_id     BIGINT,                -- 属于哪个探测单元（probe.id）
+    session_role TEXT,                  -- 用哪个身份发的：anonymous|user_a|user_b|admin
+    step_index   SMALLINT,              -- 单元内第几步：1基线 2正样本 3攻击 4真值
     req_raw     TEXT NOT NULL,
     resp_raw    TEXT,
     req_sha256  CHAR(64) NOT NULL,
@@ -282,6 +286,62 @@ CREATE TABLE retest (
 );
 
 CREATE INDEX idx_retest_finding ON retest(finding_id, ts DESC);
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- v1.2 身份层：账号池 + 探测单元（越权检测的数据基础）
+-- 起因：只有匿名检测能力时，产出全是配置类（HSTS 8 条，submittable 1 分）。
+--       越权检测需要「多身份 × 同一请求 × 交叉比对」，这需要两张表。
+-- ══════════════════════════════════════════════════════════════════════════
+
+-- 账号池：配置落库，运行时引用
+-- 为什么不只用 target.yaml：需要记录「这条证据用了哪个身份」「这个身份的标识是什么」
+CREATE TABLE account (
+    id          BIGSERIAL PRIMARY KEY,
+    project_id  BIGINT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL,          -- anonymous | user_a | user_b | admin
+    auth_type   TEXT NOT NULL DEFAULT 'none',  -- none|bearer|cookie|header|basic
+    secret_ref  TEXT,                   -- 环境变量名，绝不存明文
+    -- profile 是 IDOR 判定的依据：响应里出现谁的标识 = 读到了谁的数据
+    -- 例：{"phone_tail":"1234","tenant_id":"t-1001","user_id":"u-1001"}
+    profile     JSONB NOT NULL DEFAULT '{}',
+    enabled     BOOLEAN NOT NULL DEFAULT true,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_id, role)
+);
+
+-- 探测单元：把 N 个请求绑成一组对照
+-- 水平越权(IDOR) = 4 步：匿名基线 / A读自己 / A读B / B读自己
+-- 垂直越权 = 3 步：admin 发 / user 重放 / 确认低权被拒
+-- 没有这张表，那 4 条 evidence 就是散的，judge 无法交叉比对
+CREATE TABLE probe (
+    id          BIGSERIAL PRIMARY KEY,
+    run_id      BIGINT NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    check_id    TEXT NOT NULL,          -- idor.read.cross_tenant / authz.role.escalation
+    kind        TEXT NOT NULL DEFAULT 'idor',  -- idor(水平) | priv(垂直) | anon(未授权)
+    endpoint    TEXT NOT NULL,
+    param       TEXT,
+    -- 派任务时就说清「什么算成立」，子 agent 才知道该收什么证据
+    hypothesis       TEXT,              -- "只校验存在性，不校验归属"
+    expected_evidence TEXT,             -- "响应含他人 userId"
+    -- 三态判定（与 finding 一致）
+    verdict     TEXT NOT NULL DEFAULT 'pending',
+                -- pending | confirmed | inconclusive | not_vuln
+    reason      TEXT,                   -- 判定理由（必须能说清依据哪个 step）
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finished_at TIMESTAMPTZ,
+    CONSTRAINT ck_probe_verdict CHECK (
+        verdict IN ('pending','confirmed','inconclusive','not_vuln'))
+);
+
+-- 探测单元内步骤的角色约束（写在文档里，PG 不好用 CHECK 表达跨表逻辑）
+-- step_index: 1=基线(匿名) 2=正样本(A读自己) 3=攻击(A读B) 4=真值(B读自己)
+-- 垂直越权:  1=admin发 2=user重放 3=对照(可选)
+
+CREATE INDEX idx_account_project ON account(project_id, role);
+CREATE INDEX idx_probe_run ON probe(run_id, check_id);
+CREATE INDEX idx_probe_verdict ON probe(run_id, verdict) WHERE verdict <> 'not_vuln';
+CREATE INDEX idx_evidence_probe ON evidence(probe_id, step_index);
+
 
 COMMIT;
 

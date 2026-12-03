@@ -1,6 +1,12 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.1 ｜ 状态：待评审
+> 版本 v1.2 ｜ 状态：待评审
+>
+> **v1.2 变更**（身份层数据模型）：
+> §8 新增 `account`（账号池，含 profile 标识画像）与 `probe`（探测单元，把 N 个请求绑成一组对照）；
+> `evidence` 加 `probe_id` / `session_role` / `step_index` 三列。表数 14 → 16。
+> 起因：schema 里零身份相关，导致越权判定拿不到对照组数据，只能退回看状态码（误报源）。
+> 补这三样只需 40 行 SQL，但不补 `probe.py` 写出来没地方存。
 >
 > **v1.1 变更**（越权检测引擎：四档 + 身份替换重放）：
 > §5.1 三档改**四档**（R / P / **W 可清理写** / D 破坏性），W 档必须声明回滚协议；
@@ -636,7 +642,7 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 
 ---
 
-## 8. 数据模型（21 张表）
+## 8. 数据模型（23 张表）
 
 ```sql
 project(id, name, env, created_at)
@@ -678,6 +684,33 @@ surface_edge(id, from_node, to_node, kind[calls|flows_to|returns])
 coverage(id, run_id, item_id, category, status[tested|skipped|missing], reason)
 
 retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
+
+-- v1.2 身份层：账号池 + 探测单元
+
+account(                        -- 账号（配置落库，运行时引用）
+  id, project_id,
+  role,                         -- anonymous | user_a | user_b | admin
+  auth_type,                    -- none|bearer|cookie|header|basic
+  secret_ref,                   -- 环境变量名，绝不存明文
+  profile,                      -- JSONB: {phone_tail,tenant_id,user_id} ★ IDOR 判定依据
+  enabled, created_at
+)
+
+probe(                          -- 探测单元：N 个请求绑成一组对照
+  id, run_id, check_id,
+  kind,                         -- idor(水平) | priv(垂直) | anon(未授权)
+  endpoint, param,
+  hypothesis,                   -- "只校验存在性，不校验归属"
+  expected_evidence,            -- "响应含他人 userId"（派任务时说清什么算成立）
+  verdict,                      -- pending | confirmed | inconclusive | not_vuln
+  reason,                       -- 必须能说清依据哪个 step
+  created_at, finished_at
+)
+
+-- evidence 新增三列（v1.2）
+--   probe_id      属于哪个探测单元
+--   session_role  用哪个身份发的
+--   step_index    单元内第几步：1基线 2正样本 3攻击 4真值
 
 -- v0.5 新增：第四层人工仲裁
 arbitration(
@@ -1660,3 +1693,4 @@ constraints:
 | v0.9 | — | **执行中干预（插话）**：新增 §5.8（三步机制 / 软硬两级中断 / 七条状态检查 / 消息四约束 / intervention 表含 effect 回填）；§8 加 intervention 表；与 §5.7 仲裁明确区分（指挥 vs 裁判） |
 | v1.0 | — | **探索架构**：§4.1 加 W4、§4.2 改为"不做利用与后渗透"；§15.13 探索循环（候选四来源 + expected_value）、§15.14 intent 四类、§15.15 证明即止（分界线在验证之后）、§15.16 停止条件六条、§15.17 抄哪停哪对照；§8 加 intent 表 |
 | v1.1 | — | **越权检测引擎**：§5.1 三档改四档（R/P/W/D，W 需声明回滚）；§5.1.1 约束强度按 profile 放开（bounty 下 W 免审 / 替换 30 次 / 枚举 20 个 / rps 30）；配套 `internal/越权检测引擎设计.md` |
+| v1.2 | — | **身份层数据模型**：§8 新增 `account`（账号池含 profile 标识画像）+ `probe`（探测单元绑多请求对照），`evidence` 加 probe_id/session_role/step_index 三列；表数 14→16（本 PRD 口径 23）。起因：schema 零身份相关，越权判定拿不到对照组数据 |
