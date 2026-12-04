@@ -93,3 +93,17 @@
 - tier 四档（R/P/W/D）← 我们按可逆性分，它没有
 - intent 四类限制 ← 它的 intent 是开放方向
 - judge 工具化 ← 它用 verifier agent（每 finding 一次 LLM 会话）
+
+## payloads-all-the-things/（Payload 知识库）
+
+| 项 | 值 |
+|---|---|
+| 来源 | `github.com/swisskyrepo/PayloadsAllTheThings` |
+| 许可 | **MIT** |
+| 保留 | 22 类 / 11 MB（原仓 67 类 / 21 MB） |
+| 用途 | LLM 按需 read 的 refs，**不是 system prompt** |
+
+**为什么需要**：ARTEX 的 kb 里没有通用 payload 字典（341 条 `kind=payload` 全是"针对具体目标的尝试记录"）。
+我们走"LLM 自由发挥"路线，缺的正是知识——比如"payload 被过滤后换哪些编码"，PAT 给了 19 种。
+
+详细说明见 `payloads-all-the-things/README-PROJECT.md`。
