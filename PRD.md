@@ -1,13 +1,15 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.3 ｜ 状态：待评审
+> 版本 v1.4 ｜ 状态：设计收口版
 >
-> **v1.3 变更**（任务量级修正 + 心跳唤醒 + 通知）：
-> **修正一个根本性误判**：之前按「自测扫 200 接口 = 30–60 分钟」推整个架构，
-> 但 bounty 白帽挖洞是「8 小时 × 3 天」，上下文需压 22 倍（4.3M → 200k）。
-> 因此：§15 三级压缩由「可降两级」改为**必需**；§15.7 侧问改为**不要**（mainagent 即人机通道）；
-> 新增 §15.18 心跳唤醒（六触发条件 + 单调水位线防重复）；新增 §16.9 通知（六渠道 + realtime/digest）；
-> §12 加「3 天任务不爆上下文」验收。
+> **v1.4 变更**（设计收口与一致性对齐）：
+> 1. **修正 v1.3“3 天 4.3M 上下文”过度假定**：bounty 与深度自测定位修正为 **“快检（5–30 分钟确定性扫盘）+ 深度攻坚（1–4 小时，支持跨天暂停/`resume`）”**。上下文以 **Tier 1 无损归档 + 业务对象摘要（`compactFinding`）+ 跨会话 `memory`** 为核心（Tier 2/3 连续蒸馏降为可选，不作为默认硬门槛）。
+> 2. **打通双引擎主流程（§9）**：合并前半部「W1→W2→W3 规则流水线」与后半部「探索图循环」——**Phase 1 确定性扫盘**先跑完已知面与 AuthProbe 矩阵，产出初始 `surface` + `fact` + `finding`；**Phase 2 按需探索补漏**再由 `planner`/`worker` 在探索图上深挖；两阶段共用同一套 `judge` 工具 → `finding_case` 判重 → 仲裁 → 报告。
+> 3. **统一角色与接口口径（§15.5）**：彻底对齐为 **3 个 Agent 角色（`goals_init` 仅首轮拆解 + `planner` 规划 + `worker` 执行）+ 1 个确定性工具（`judge`，替代 `verifier` agent）+ 工作台 6 种人工操舵（`mainagent` 职责吸收进工作台，不再独立成对话 agent，不设 `sidequestion`）**。
+> 4. **统一技术栈、档位、速率与数据模型**：清理 §16 残留的 FastAPI 描述，全篇统一 **Fastify + TS + Python + SQLite**；全篇统一四档 **`R / P / W / D`**（清理残留 `C`/`L3`）；对齐 bounty `max_rps`（默认 5、可配置上限 30 受熔断约束）；统一 §8 数据模型口径（吸收 `exploration_node` 单表 7 类节点、9 态 `finding`、`finding_case` 判重、`intercept_rule` 三态与 `position` 证据序）；补入 **Token 失效健康检查、W 档回滚失败兜底、去重判重** 三条边界协议（§5.9），并回流 `docs/internal/` 对 §5.7/§5.8/§14 的修正。
+>
+> **v1.3 变更**（心跳唤醒 + 通知）：
+> §15.7 侧问改为**不要**；新增 §15.18 唤醒机制（事件驱动为主 + 可选巡检兜底 + 单调水位线防重复）；新增 §16.8 通知（六渠道 + realtime/digest）。（注：原“8 小时 × 3 天”量级假定已在 v1.4 修正为 1–4 小时可断点续跑。）
 >
 > **v1.2 变更**（身份层数据模型）：
 > §8 新增 `account`（账号池，含 profile 标识画像）与 `probe`（探测单元，把 N 个请求绑成一组对照）；
@@ -262,8 +264,8 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 
 | 参数 | selfcheck | bounty |
 |---|---|---|
-| 默认档位 | R + P | R + P（**drill 仅限自有环境**） |
-| 速率上限 | 10 rps | 2 rps |
+| 默认档位 | R + P（W 需审批） | R + P + W（**D 需审批，禁止无授权写入**） |
+| 速率上限 | 默认 10 rps | 默认 5 rps（按目标风控可放开至 30 rps，受熔断约束） |
 | 需要测试账号 | **必须**（否则越权类全废） | 可选（没有就跳过 IDOR） |
 | 规则执行策略 | **全跑**（覆盖率账本要对账） | 按 ROI 排序，跑 Top 30 |
 | 噪音阈值 | confirmed 即出 | confirmed **且** submittable ≥ 60 |
@@ -352,6 +354,8 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 
 **不交人的**：PENDING 但属低价值信号（A0 候选、普通展示数据）→ LLM 判 + 人工**抽查 10%**。
 **这就是"部分开放"的可操作定义：不是所有不确定都交人。**
+
+> **v1.4 粒度修正**（回流自 `artex-人工干预.md`）：单条 `finding` 进入 `pending_arbitration` **不阻塞整个 `run` 继续执行**，其余接口与检查照常推进；**仅在 G4（出报告门禁）** 时检查是否存在高优先级未决仲裁（存在则阻断出最终报告）。同时记录 `paused_by`（`rule_conflict | llm_low_confidence | human_review | auto_threshold`），以区分“自动阈值触发”与“人工主动暂停”的恢复策略。
 
 ### 仲裁优先级（决定人先看哪条）
 
@@ -540,6 +544,14 @@ class Interrupt:
 - [ ] 插话不破坏幂等：同一 `request_id` 重复提交只生效一次
 - [ ] 终态 run 插话被拒，但可以通过"重开"路径（`resume_or_reopen`）处理
 
+### 5.9 工程运行边界三条（v1.4 补齐）
+
+| 边界 | 要解决的失真 | 机制 |
+|---|---|---|
+| **Token 健康检查（`AuthHealthCheck`）** | 账号 Token 过期返回 401，会被误判成“越权防御已生效” | 每轮/每 5 分钟用已知必定合法的基准请求（如“A 读自己的用户信息”）校验各角色登录态；一旦基准返回 401/跳登录页，立即熔断该账号相关测试并置为 `inconclusive` 提示续期 |
+| **W 档回滚失败兜底** | 创建测试对象成功（200），但提取不到 `new_id` 或 `DELETE` 清理失败 | 立即暂停后续所有 W 档动作，写入 `cleanup_pending` 人工清理清单，并在报告顶部标红提示，避免向测试/授权环境写入脏数据；同账号的 `update` 型 W 操作加串行锁，防止并发覆盖快照 |
+| **去重与复测判重（`finding_case`）** | 同一个根因在多个路径/参数上反复刷屏，或判不出 `duplicate` | 引入 `dup_key`（确定性规则去重）+ `finding_case` / `finding_case_member` / `finding_case_block`（根因归并 + 已否决黑名单）；`finding` 状态统一采用 **9 态**（`pending / in_progress / confirmed / resolved / fixed / false_positive / ignored / duplicate / risk_accepted`），由服务端白名单校验不写死 CHECK |
+
 ---
 
 ## 6. 功能需求
@@ -649,7 +661,12 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 
 ---
 
-## 8. 数据模型（24 张表）
+## 8. 数据模型（SQLite 统一收敛版）
+
+> **v1.4 收敛说明**：整合原 `PRD §8`（14 表）、v1.2 身份层（`account`/`probe`）与 ARTEX 探索图/判重设计——将原分散的 `surface_node`/`intent`/`finding` 节点状态合并入单表 `exploration_node` + `exploration_edge`，并补全 `finding_case` 判重与 `intercept_rule` 三态，全库以 **SQLite（Node `better-sqlite3`）** 为唯一落地目标。
+>
+> - **Phase 1 必建（12 张）**：`project`、`asset`、`scope_rule`、`action_catalog`、`run`、`decision`、`account`、`probe`、`evidence`（含 `probe_id` / `session_role` / `step_index` / `position`）、`finding`（9 态）、`coverage`、`retest`
+> - **Phase 2 & 治理扩展（按需启用，14 张）**：`exploration_node`（7 类节点：`begin|goal|intent|fact|finding|hint|digest`）、`exploration_edge`（5 种边：`spawns|derived_from|yields|proves|covers`）、`finding_case` / `finding_case_member` / `finding_case_block`（根因归并 + 黑名单）、`finding_relation`、`chain`、`arbitration`、`intervention`、`intercept_rule`、`cleanup_pending`、`archive`、`llm_record`、`notification_channel`
 
 ```sql
 project(id, name, env, created_at)
@@ -659,23 +676,34 @@ asset(id, project_id, kind[host|url|regex|cidr], value, allow_methods,
 
 scope_rule(id, asset_id, effect[allow|deny], pattern, priority)  -- deny 优先
 
-action_catalog(id, name, tier[R|P|C], effect[read|probe|write], timeout_s,
+action_catalog(id, name, tier[R|P|W|D], effect[read|probe|write|destructive], timeout_s,
                rate_limit, tool, version_pin)
 
-run(id, project_id, tier, status, baseline_run_id, snapshot_id,
-    approval_by, started_at, finished_at, state_path,
-    profile)                              -- v0.3: 'selfcheck' | 'bounty'
+run(id, project_id, tier[R|P|W|D], status[pending|running|paused|settling|done|failed|aborted],
+    paused_by, baseline_run_id, snapshot_id, approval_by, started_at, finished_at,
+    state_path, profile)                  -- v0.3: 'selfcheck' | 'bounty'
 
-decision(id, run_id, action, target, verdict, reason, ts)  -- 闸门裁决日志
+decision(id, run_id, action, target, verdict[allow|ask|deny], reason, ts)  -- 闸门裁决日志
 
-evidence(id, run_id, req_raw, resp_raw, req_sha256, resp_sha256,
+evidence(id, run_id, probe_id, session_role, step_index, position,
+         req_raw, resp_raw, req_sha256, resp_sha256,
          tool, tool_version, tool_sha256, ts)
 
 finding(id, run_id, check_id, endpoint, param, verdict, severity,
-        evidence_ids[], dup_key, status, risk_accepted_until, owner,
-        submittable,                      -- v0.3: 0-100，bounty 下必填
-        dup_risk,                         -- v0.3: low|medium|high，判"可能被判重复"
-        cvss)                             -- v0.3: CVSS 3.1 向量串，出提交稿用
+        evidence_ids[], dup_key,
+        status,                           -- 9 态（服务端白名单校验）：pending|in_progress|confirmed|resolved|fixed|false_positive|ignored|duplicate|risk_accepted
+        risk_accepted_until, owner,
+        submittable, dup_risk, cvss)
+
+finding_case(id, run_id, title, root_cause, severity, version, report_md)
+finding_case_member(finding_id PK, case_id)                  -- 一个洞只进一个组
+finding_case_block(left_id, right_id, reason, PK(left,right)) -- 已判非重复黑名单
+
+-- 统一探索图（v1.4 合并 surface_node / intent / finding 节点态）
+exploration_node(id, run_id, kind[begin|goal|intent|fact|finding|hint|digest],
+                 payload, priority, state, origin, owner,
+                 blocked_reason, delete_reason, created_at, completed_at)
+exploration_edge(run_id, src_id, dst_id, rel[spawns|derived_from|yields|proves|covers])
 
 finding_relation(id, from_finding, to_finding, relation,
                  source[llm|human], confirmed_by, ts)
@@ -683,133 +711,63 @@ finding_relation(id, from_finding, to_finding, relation,
 chain(id, finding_ids[], severity_before, severity_after,
       anchor_check, status[confirmed|rejected|pending])
 
-surface_node(id, project_id, kind[asset|endpoint|param|field], ref,
-             source_file, source_line, source_snippet, confidence)
-
-surface_edge(id, from_node, to_node, kind[calls|flows_to|returns])
-
 coverage(id, run_id, item_id, category, status[tested|skipped|missing], reason)
 
-retest(id, finding_id, ts, result[still|fixed|unclear], evidence_id)
+retest(id, finding_id, ts, result[reproduced|fixed|inconclusive], evidence_id)
 
 -- v1.2 身份层：账号池 + 探测单元
+account(id, project_id, role, auth_type, secret_ref, profile, enabled, created_at)
+probe(id, run_id, check_id, kind[idor|priv|anon], endpoint, param,
+      hypothesis, expected_evidence, verdict, reason, created_at, finished_at)
 
-account(                        -- 账号（配置落库，运行时引用）
-  id, project_id,
-  role,                         -- anonymous | user_a | user_b | admin
-  auth_type,                    -- none|bearer|cookie|header|basic
-  secret_ref,                   -- 环境变量名，绝不存明文
-  profile,                      -- JSONB: {phone_tail,tenant_id,user_id} ★ IDOR 判定依据
-  enabled, created_at
-)
-
-probe(                          -- 探测单元：N 个请求绑成一组对照
-  id, run_id, check_id,
-  kind,                         -- idor(水平) | priv(垂直) | anon(未授权)
-  endpoint, param,
-  hypothesis,                   -- "只校验存在性，不校验归属"
-  expected_evidence,            -- "响应含他人 userId"（派任务时说清什么算成立）
-  verdict,                      -- pending | confirmed | inconclusive | not_vuln
-  reason,                       -- 必须能说清依据哪个 step
-  created_at, finished_at
-)
-
--- evidence 新增三列（v1.2）
---   probe_id      属于哪个探测单元
---   session_role  用哪个身份发的
---   step_index    单元内第几步：1基线 2正样本 3攻击 4真值
-
--- v0.5 新增：第四层人工仲裁
-arbitration(
-  id, run_id, finding_id,
-  rule_says,          -- JSON: {cls, reason}
-  llm_says,           -- JSON: {cls, why, confidence}
-  disagreement,       -- 分歧描述
-  priority,           -- 仲裁优先级（公式算出）
-  trigger,            -- 触发的五条之一：high_sev_weak_evidence | rule_llm_conflict |
-                      --   llm_low_confidence | llm_contract_violation | chain_anchor
-  human_verdict,      -- confirm_rule | confirm_llm | both_wrong | need_evidence
-  verdict_by,         -- 裁决人
-  verdict_why,        -- 裁决理由（必填）
-  resolved_at,
-  fed_back            -- 是否已回流（生成规则 / 入回归集）
-)
-
--- v0.6 新增：Agent 架构与记忆（§15）
-
-message(                        -- L1 原始消息
-  id, run_id, seq,              -- seq 全局递增，映射 m00012 这种编号
-  role, content, tool_calls, tool_results,
-  tokens, ts
-)
-
-archive(                        -- L2/L3 摘要归档
-  id, run_id, block_id, tier,   -- tier 1/2/3
-  range_start, range_end,       -- 覆盖的 message.seq 区间
-  path,                         -- runs/<id>/archives/bN_tierM.md
-  tokens_before, tokens_after,  -- 压缩收益
-  created_at
-)
-
-llm_record(                     -- 全量调用记录（§15.8）
-  id, run_id, task_id, worker,
-  model, input_tokens, output_tokens, cached_tokens,
-  input_summary, output_summary, duration_ms, ts
-)
-
-intent(                         -- 探索意图（§15.14）
-  id, run_id, parent_id,        -- parent 支持链式派生
-  kind,                         -- verify | explore | chain | retest（只有四类）
-  target, params, hypothesis, expected_evidence,
-  priority,                     -- expected_value
-  status,                       -- proposed|running|done|failed|abandoned|blocked
-  depth,                        -- 链深度，上限 3
-  budget_requests, used_requests,
-  finding_id, created_by, ts
-)
-
-intervention(                   -- 执行中插话（§5.8）
-  id, run_id,
-  mode,                         -- soft | hard
-  text, reason,
-  at_step,                      -- 在哪个 step 前插入
-  by, ts,
-  effect,                       -- 后续行为是否改变（人工回填，评估干预价值）
-  request_id                    -- 幂等去重
-)
-
-side_question(                  -- 中途反问（§15.7，独立预算）
-  id, run_id, question, options,
-  answer, answered_by, budget_used,
-  ts
-)
+-- 协同治理与运行时扩展
+arbitration(id, run_id, finding_id, rule_says, llm_says, disagreement,
+            priority, trigger, human_verdict, verdict_by, verdict_why, resolved_at, fed_back)
+intervention(id, run_id, mode[soft|hard], text, reason, at_step, by, ts, effect, request_id)
+intercept_rule(id, name, enabled, priority, match_target[tool_name|tool_input],
+               match_type, pattern, action[allow|deny|ask], timeout_seconds, timeout_action)
+cleanup_pending(id, run_id, action_name, target_url, created_ref, rollback_err, status, created_at)
+archive(id, run_id, block_id, tier, range_start, range_end, path, tokens_before, tokens_after, created_at)
+llm_record(id, run_id, task_id, worker, model, input_tokens, output_tokens, cached_tokens,
+           input_summary, output_summary, duration_ms, ts)
+notification_channel(id, name, kind, enabled, config, mode[realtime|digest], filter)
 ```
 
-**约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可演进。
+**约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可按 Phase 1 → Phase 2 演进。`side_question` 已在 v1.3 取消，不再建表。
 
 ---
 
 ## 9. 架构
 
+### 双引擎拼接主流程（v1.4 统一版）
+
 ```
-                    ┌──────────────┐
-  输入 ────────────►│  W1 建面      │ → surface_node / surface_edge
-  URL/OpenAPI/      │  + 影子接口   │
-  路由表/账号        └──────────────┘
-                           │ 变更面 diff
-                           ▼
-                    ┌──────────────┐
-                    │  W2 验证      │ → finding + evidence
-                    │  闸门/限速/熔断│   （判定=规则，LLM只出候选）
-                    └──────────────┘
-                           │
-                           ▼
-                    ┌──────────────┐
-                    │  W3 推演      │ → chain + 定级 + 锚点抽样
-                    └──────────────┘
-                           │
-                           ▼
-              报告(md) / CI(json) / 覆盖率账本 / 复测脚本
+  输入（URL / OpenAPI / 账号池 / Scope）
+         │
+         ▼
+┌────────────────────────────────────────────────────────┐
+│ Phase 1 · 确定性扫盘（所有模式必跑，5–30 分钟）          │
+│   W1 建面（OpenAPI / Bundle / 运行时抓包）→ surface    │
+│   W2 规则与 AuthProbe 矩阵（R/P/W 档 + 身份替换重放）  │
+│   → 产出初始 surface + fact + finding 候选             │
+└────────────────────────┬───────────────────────────────┘
+                         │ 仅深度探索 / bounty 模式开启 Phase 2
+                         ▼
+┌────────────────────────────────────────────────────────┐
+│ Phase 2 · 探索图按需补漏（1–4 小时，可断点跨天续跑）     │
+│   把 Phase 1 的 surface/fact 装入 exploration_node     │
+│   planner 读图与态势 → 派发 4 类 intent（verify/explore │
+│   /chain/retest）→ worker 采集新候选与攻击链           │
+└────────────────────────┬───────────────────────────────┘
+                         │ 统一收口通道（两阶段共用）
+                         ▼
+┌────────────────────────────────────────────────────────┐
+│ 统一裁决与报告出口                                     │
+│   judge 工具（硬排除→证据包→LLM 语义）                 │
+│   → finding_case 判重归并                              │
+│   → inconclusive 进仲裁队列（不阻塞 run，仅阻塞 G4）   │
+│   → report.md / report.html / CI json / 复测脚本       │
+└────────────────────────────────────────────────────────┘
 ```
 
 ### 技术选型（v0.8：TS + Python 双栈）
@@ -824,7 +782,7 @@ side_question(                  -- 中途反问（§15.7，独立预算）
 | **判定** | **Python 3.11** | 规则引擎、YAML、LLM 调用 | PyYAML + LLM SDK 首选 |
 | **共享类型** | `packages/shared/src/dto.ts` | Finding / Evidence / Run / Surface | 一份定义，前端后端同时校验 |
 | **通信** | Node `spawn` Python，stdout 走 **JSONL** | 事件流 | 崩溃隔离 + core 可独立跑 |
-| **存储** | SQLite（better-sqlite3，**Node 侧**） | 18 张表 | 零配置，同步 API |
+| **存储** | SQLite（better-sqlite3，**Node 侧**） | 统一收敛 Schema（Phase 1 12 表 + 扩展 14 表） | 零配置，同步 API |
 | **认证** | **无**（监听 `127.0.0.1:5090`） | — | 网络层隔离零漏洞 |
 | **工具** | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | Python 侧 spawn | 6 个封顶 |
 | **分发** | Docker 双 runtime 镜像 | — | `docker compose up` 一行启动 |
@@ -943,7 +901,7 @@ core/       Python：无状态 CLI，JSONL 输出
 ### 12.4 安全
 
 - [ ] scope 外目标被拒绝，并提示去台账加授权
-- [ ] L3/D 档动作未审批时被拒绝（W 档在 bounty 下免审，但必须完成回滚）
+- [ ] D 档动作未审批时被拒绝（W 档在 bounty 下免审，但必须完成回滚与校验）
 - [ ] 熔断生效（模拟 429 后自动停止该目标）
 
 ### 12.5 有效（最重要，单独一条）
@@ -959,15 +917,15 @@ core/       Python：无状态 CLI，JSONL 输出
 - [ ] 同一 finding 二次判定结果一致（靠落库固化，不靠模型稳定）
 - [ ] 规则覆盖率与 LLM 介入率的比例落在 **70/30 ± 10%** 区间
 
-### 12.6b 长任务承载（v1.3 新增）
+### 12.6b 长任务承载（v1.4 修正量级）
 
-> bounty 是「8 小时 × 3 天」量级，不是"扫一次"。
+> 深度探索 / bounty 定位为 **「1–4 小时（支持随时暂停与跨天 `resume` 续跑）」**，不再假定“连续 72 小时无人挂机”。
 
-- [ ] 连续跑 3 天不爆上下文（三级压缩 + 归档可回读生效）
-- [ ] 中断重启后从断点继续，已完成 intent 不重跑（`ReopenIntent` 从 transcript 接着跑）
-- [ ] 第 2 天能 recall 出第 1 天"哪些点试过不通"（memory 生效）
-- [ ] 全程 activity 可审计（含每 intent 的 token 成本）
-- [ ] 无成果止损能触发（时长 + 漏洞数 + 最低等级三条件）
+- [ ] 单目标 1–4 小时深度探索（数十至上百回合）不爆上下文（Tier 1 原文归档 + `compactFinding` 生效）
+- [ ] 中断重启后从断点继续，已完成 step / intent 不重跑（`running → open` 或 `state.json` 续跑）
+- [ ] 跨会话 `memory` 生效（能 recall 出前一次运行“哪些点试过不通”与目标特征）
+- [ ] 全程 activity 可审计（含每 intent / step 的 token 成本）
+- [ ] 无成果止损默认开启并能触发（时长 + 独立漏洞数 + 最低等级三条件）
 
 ### 12.7 人工仲裁（v0.5 新增）
 
@@ -1069,7 +1027,7 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
         AND (effect != write OR approval_token != null)
 ```
 
-**G3 必须默认 deny。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（ARTEX 的 `intercept_rules` 默认 `allow`，是反面教材）。
+**G3 必须默认 deny，且受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（ARTEX 的 `intercept_rules` 默认 `allow`，是反面教材）。同时，Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
 
 ---
 
@@ -1079,32 +1037,15 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
 > 它这套是实战打磨出来的，比工具集值钱。
 > **但角色数量要砍**：它 11 个 agent，我们只要 3 个（见 §15.5）。
 
-### 15.1 三层记忆 + 归档（无损压缩）
+### 15.1 记忆与归档：Tier 1 无损归档 + 长期 `memory`（v1.4 收敛）
 
-**核心原则：压缩只移动位置，不丢内容。**
+**核心原则：上下文里只放「指针 + 一行摘要」，原文在磁盘按需读回，不丢内容。**
 
-```
-L1 原始消息  m00012 - m00160
-     ↓ Tier 1 压缩（CONDENSATION）
-L2 蒸馏摘要  只含决策和结果
-     ↓ Tier 2 压缩（ULTRA-CONDENSATION）
-L3 超压缩    裸事实
-```
-
-上下文里出现的是这个：
-
-```xml
-<noa-archive block="b6" tier="2" range="m0012-m0160" path="runs/<id>/archives/b6_xxx.md"/>
-```
-
-| 字段 | 含义 |
-|---|---|
-| `block` | 块 ID，可反解出 summary ID |
-| `tier` | 压缩级别 1/2/3 |
-| `range` | 覆盖的原始消息区间 |
-| `path` | 归档文件绝对路径 |
-
-**模型需要细节时自己 `Read` 那个 path。不要求用户重新粘贴。**
+- **P0 必需（所有深度任务开启）**：
+  1. **Tier 1 无损归档**：早期消息块归档到 `runs/<id>/archives/bN_tier1.md`，上下文保留 `<noa-archive block="bN" tier="1" range="m12-m60" path="..."/>` 指针；
+  2. **业务对象摘要（`compactFinding` / `compactIntent`）**：已测接口和 finding 只以压缩摘要形式进 planner 态势；
+  3. **跨会话长期记忆（`memory/<slug>.md` + `RecallMemory` / `RecordMemory`）**：沉淀目标特征（如“该站 404 回显路径”）与无效路径，每次注入附带老化提示 `(point-in-time note, not live state)`。
+- **可选扩展（仅超长任务按需开启）**：Tier 2（蒸馏摘要）/ Tier 3（裸事实索引）连续压层，默认关闭，避免多层有损压缩洗掉参数细节。
 
 目录结构：
 
@@ -1153,25 +1094,25 @@ memory:
 
 **这不是优化项，是正确性要求。** LLM API 对 tool_call/tool_result 的配对有硬校验，压缩拆开直接报错。
 
-### 15.5 Agent 角色：3 个（砍掉 8 个）
+### 15.5 Agent 角色与组件边界（v1.4 统一版）
 
-| 角色 | 职责 | 为什么保留 |
-|---|---|---|
-| **planner** | 把任务拆成 stage/step，产出执行计划 | 长任务需要规划，且规划结果可缓存复用 |
-| **worker** | 执行单个 step，调用工具，产出结构化结果 | 唯一真正干活的 |
-| **verifier** | 对 worker 的产出做证伪（只在 arbitor 队列里跑） | 对应 §5.7 第四层的前置证伪 |
+> **v1.4 收敛**：统一此前 v0.6（3 角色）、v1.3（引用 `mainagent`）、`artex-挖洞逻辑全量.md`（4 角色）的口径分歧，最终确定为 **3 个轻量化 Agent 角色 + 1 个确定性工具 + 1 个工作台操舵接口**：
 
-| ARTEX 有但我们不要 | 理由 |
+| 组件 | 形态 | 职责 | 为什么保留 / 不独立成 Agent |
+|---|---|---|---|
+| **goals_init** | 单轮 Agent（仅开局） | 将目标/配置拆成可核验 `goal` 与自包含、最小范围的 `constraints` | 避免模糊需求直接进探索；跑完即结束，不驻留 |
+| **planner** | 核心 Agent | 读探索图态势 → 排序候选 → 派发 4 类 `intent` → 判定停止 | 深度探索（Phase 2）的唯一决策大脑；态势放 user、约束放 system |
+| **worker** | 执行 Agent | 领单一 `intent` → 调工具/发探针 → 增量写回 `asset/fact/finding` | 唯一接触目标发包的执行者，受 G3 门禁与约束红线硬隔离 |
+| **judge** | **确定性工具（非 Agent）** | 硬排除 → 证据包 → LLM 语义分级 → 三态出口 | **替代 ARTEX 的 `verifier` agent**，可复现且省去每条 finding 一轮完整对话成本 |
+| **工作台操舵** | **人机 API/UI（非 Agent）** | 提供 `add_hint` / `add_intent` / `steer_work` / `set_goals` / `resume_task` / `set_constraints` | 吸收原 `mainagent` 的 6 种操舵能力直接进工作台，避免多对话入口割裂 |
+
+| ARTEX 有但我们砍掉的角色 | 理由 |
 |---|---|
-| `mainagent` | 我们只有一个入口，不需要"总控" |
-| `exploit` / `pentest` / `run_in_worker` | 我们的检查项是规则化的，不需要"攻击专家" |
-| `avevasion` | 不做免杀 |
-| `kb_curator` | 我们不维护知识库（规则库靠误判回流） |
-| `goals` | 任务拆解归 planner |
-| `auto` | 自动模式对自测平台是风险 |
-| `worker.intranet` | 不做内网 |
+| `mainagent`（独立对话） | 六种操舵能力已吸收为工作台 API/UI，不再另设聊天总控 |
+| `verifier`（独立 Agent） | 改为工具化的 `judge`（规则 + 按需语义分级），不外包给自由对话 Agent |
+| `exploit` / `pentest` / `avevasion` / `kb_curator` / `auto` / `worker.intranet` | 终点在“证明即止”，不做打穿、免杀、内网与外部 KB |
 
-**核心区别：ARTEX 的 11 个角色是"分工协作"，我们的 3 个是"流水线工序"。**
+**核心区别：ARTEX 的 11 个角色是“黑盒专家团对话协作”，我们是“确定性工序 + 2 个核心循环角色（planner/worker）+ 工具化裁决”。**
 
 ### 15.6 状态机：run → stage → step
 
@@ -1192,13 +1133,11 @@ run:
 **断点续跑**：每个 stage 完成写 `state.json`，中断后从断点继续。
 **幂等**：`step_id` 是主键，重跑覆盖不追加。
 
-### 15.7 sidequestion：**不做**（v1.3 修正）
+### 15.7 sidequestion：**不做**（v1.4 对齐）
 
-> **v1.3 判断**：不做独立侧问会话。理由是 **mainagent 就是人机通道**——
-> 人通过工作台的六种操舵（hint / intent / steer_work / goals / resume / constraints）介入，
-> 再另起一个侧问会话会产生两个对话入口，反而混乱。
+> **判断**：不做独立侧问会话。人机交互统一通过**工作台 6 种操舵接口**（`add_hint` / `add_intent` / `steer_work` / `set_goals` / `resume_task` / `set_constraints`）与**仲裁队列**完成，不另起聊天侧问入口。
 >
-> 以下为 v0.6 的原始设计，**保留供参考，不实现**：
+> 以下为 v0.6 的原始构想，**保留供参考，不实现**：
 
 Agent 卡住时问用户，**用独立 token 预算，不占主上下文配额**：
 
@@ -1263,11 +1202,11 @@ Context breakdown:
 
 | 维度 | ARTEX | 本项目 |
 |---|---|---|
-| 压缩级别 | 3 级 | 3 级（保留） |
+| 压缩级别 | 3 级 | 默认 Tier 1 无损归档 + `memory` 长期记忆（Tier 2/3 可选） |
 | 管线节点 | 6 个 | 5 个（去掉 hide-compress） |
-| agent 角色 | 11 个 | **3 个**（planner/worker/verifier） |
-| 记忆范围 | 对话 + 业务对象 | 同（finding/intent 压缩） |
-| 反问预算 | 独立 | 同 |
+| agent 角色 | 11 个 | **3 个**（`goals_init` / `planner` / `worker`；操舵进工作台，判定用 `judge` 工具） |
+| 记忆范围 | 对话 + 业务对象 | 同（finding/intent 压缩 + 跨会话 memory） |
+| 反问预算 | 独立 | **不做**（走工作台操舵 + 仲裁队列） |
 | 调用记录 | llmrec | 同 |
 | 多模型 | llm_profiles | 同 |
 | 隐藏压缩调用 | 是 | 否（run 目录本来就公开） |
@@ -1431,16 +1370,15 @@ def should_stop(state):
 | 破甲提示词 | ✅ | ❌ | **不抄** |
 | 卡密 + 反调试 | ✅ | ❌ | **不抄** |
 
-### 15.18 心跳唤醒（v1.3 新增）
+### 15.18 唤醒机制：事件驱动为主 + 可选巡检兜底（v1.4 收敛）
 
-> **这是 3 天任务的 P0 缺件**：没有它，planner 在 worker 跑完一个意图后不会被叫醒，
-> 任务就停在那里。
+> **v1.4 定位调整**：Phase 1（确定性扫盘）不需要唤醒机制；Phase 2（深度探索）采用 **“事件驱动（worker 完成 / finding 上报 / 预算或超时到达）为主 + 可选定时巡检（`interval_sec`）兜底”**，配合自增 ID 单调水位线防止重复唤醒。
 
 #### 六个触发条件
 
 ```yaml
 agent_trigger:
-  interval_sec: 600          # ① 定时巡检（3 天任务的核心）
+  interval_sec: 600          # ① 可选定时巡检兜底（深度探索模式防止停摆）
   on_finding: true           # ② 有漏洞上报
   on_goal_met: true          # ③ 目标达成
   on_task_timeout: true      # ④ 任务超时
@@ -1476,7 +1414,7 @@ ORDER BY id
 | 心跳到点，无事件 | 「定时巡检，图不一定有变动；顺带复查在跑意图，跑偏的用 steer_work 纠偏」 |
 | 心跳 + **无 open/running 意图** | 「**探索已停摆，必须产出新意图（不得产 0）**」 |
 
-**第三种是关键**：没有它，3 天任务中途所有 worker 停了，planner 还在"巡检"空转。
+**第三种是关键**：没有它，深度探索中途所有 worker 停了，planner 还在"巡检"空转。
 
 #### 终止原因 + hint
 
@@ -1515,7 +1453,7 @@ ORDER BY id
 
 | 容器 | 镜像 | 作用 | 必需 |
 |---|---|---|---|
-| `app` | 自建（Python 3.11 + FastAPI + 前端静态文件） | 后端 + UI | ✅ |
+| `app` | 自建（Node 20 Fastify + TS + Python 3.11 双 runtime + 前端静态文件） | API 编排 + core 计算 + UI | ✅ |
 | `browser` | `mcr.microsoft.com/playwright/python` | 运行时采集 | 只在 blackbox 模式需要 |
 
 **没有 db 容器**——SQLite 就在 `app` 的数据卷里。
@@ -1568,9 +1506,9 @@ volumes:
 
 | 部分 | 体积 |
 |---|---|
-| Python 3.11-slim + 依赖 | ~200 MB |
+| Python 3.11-slim + Node 20 运行时 + Python/TS 依赖 | ~260 MB |
 | 前端静态文件（Vue 打包后） | ~500 KB |
-| **app 总计** | **~250 MB** |
+| **app 总计** | **~280 MB** |
 | browser（playwright + chromium） | ~1.5 GB（独立镜像，不常拉） |
 
 **app 250 MB 是可以接受的**；browser 1.5 GB 只在需要运行时采集时才拉。
@@ -1600,7 +1538,7 @@ notification_channel(
 
 | mode | 行为 | 适用 |
 |---|---|---|
-| `realtime` | 命中即推 | 高危；3 天盯盘时出洞立刻知道 |
+| `realtime` | 命中即推 | 高危；深度探索盯盘时出洞立刻知道 |
 | `digest` | 进批次，按周期汇总成一条 | 低危噪音，否则被自己刷屏 |
 
 **第一版只实现 `webhook + realtime`（约 50 行）**，表按六渠道设计，等被刷屏再加 digest。
@@ -1811,4 +1749,5 @@ constraints:
 | v1.0 | — | **探索架构**：§4.1 加 W4、§4.2 改为"不做利用与后渗透"；§15.13 探索循环（候选四来源 + expected_value）、§15.14 intent 四类、§15.15 证明即止（分界线在验证之后）、§15.16 停止条件六条、§15.17 抄哪停哪对照；§8 加 intent 表 |
 | v1.1 | — | **越权检测引擎**：§5.1 三档改四档（R/P/W/D，W 需声明回滚）；§5.1.1 约束强度按 profile 放开（bounty 下 W 免审 / 替换 30 次 / 枚举 20 个 / rps 30）；配套 `internal/越权检测引擎设计.md` |
 | v1.2 | — | **身份层数据模型**：§8 新增 `account`（账号池含 profile 标识画像）+ `probe`（探测单元绑多请求对照），`evidence` 加 probe_id/session_role/step_index 三列；表数 14→16（本 PRD 口径 23）。起因：schema 零身份相关，越权判定拿不到对照组数据 |
-| v1.3 | — | **任务量级修正 + 心跳唤醒 + 通知**：修正「30-60 分钟」误判（bounty 是 8 小时×3 天，需压 22 倍）；§15 三级压缩改「必需」；§15.7 侧问改「不做」（mainagent 即人机通道）；新增 §15.18 心跳唤醒（六条件 + 水位线）；新增 §16.8 通知（六渠道 + realtime/digest）；§12.6b 加长任务验收 5 条 |
+| v1.3 | — | **唤醒与通知**：新增 §15.18 唤醒机制（六条件 + 水位线）；新增 §16.8 通知（六渠道 + realtime/digest）；取消 `sidequestion` |
+| v1.4 | — | **设计收口与一致性对齐**：将“8 小时 × 3 天”修正为「5–30 分钟快检 + 1–4 小时可续跑深度探索」；打通 Phase 1（确定性扫盘）+ Phase 2（探索图补漏）主流程；统一 3 角色 + `judge` 工具 + 工作台操舵；统一 Fastify+TS+Python+SQLite 技术栈与 `R/P/W/D` 四档；补齐 Token 健康检查、W 档回滚兜底、`finding_case` 判重，并回流 `docs/internal/` 对仲裁与约束注入的修正 |
