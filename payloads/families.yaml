@@ -1,0 +1,235 @@
+version: 1
+source: "PayloadsAllTheThings"
+license: "MIT"
+vendored_at: "14b07c3 (2026-12-04)"
+upstream: "https://github.com/swisskyrepo/PayloadsAllTheThings"
+
+# P0：先做 6 个族，约 40 条；P1 再补 4 个族
+p0_families:
+  - "sqli.error"
+  - "sqli.boolean"
+  - "sqli.time"
+  - "ssti.arithmetic"
+  - "cmdi.benign"
+  - "xxe.classic"
+p1_families:
+  - "nosql.boolean"
+  - "lfi.knownfile"
+  - "ssrf.oast"
+  - "graphql.introspection"
+
+# P0 已抽取条数（curated/*.txt，注释以 "# " 开头）
+curated_counts:
+  sqli.error: 7
+  sqli.boolean: 7
+  sqli.time: 5
+  ssti.arithmetic: 8
+  cmdi.benign: 8
+  xxe.classic: 5
+# P1 尚未抽取：nosql.boolean / lfi.knownfile / ssrf.oast / graphql.introspection
+
+families:
+  - family: "sqli.error"
+    context: "query"
+    also_contexts: ["body"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "error"
+    risk_tier: "P"
+    safe_marker: "随机单引号/注释标记"
+    source: "SQL Injection/README.md#Error Based Injection"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "只取报错特征；UNION/堆叠/SQLmap 不导入；每参数 ≤10 请求"
+    include:
+      - "SQL Injection/README.md#Entry Point Detection"
+      - "SQL Injection/README.md#Error Based Injection"
+      - "SQL Injection/Intruder/"
+    exclude:
+      - "UNION / stacked queries"
+      - "SQLmap"
+
+  - family: "sqli.boolean"
+    context: "query"
+    also_contexts: ["body"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "boolean"
+    risk_tier: "P"
+    safe_marker: "1=1 / 1=2 恒真恒假对照"
+    source: "SQL Injection/README.md#Boolean Based Injection"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "只做真/假响应差分；3/3 一致才确认；不提取数据"
+    include:
+      - "SQL Injection/README.md#Boolean Based Injection"
+      - "SQL Injection/Intruder/payloads-sql-blind-MySQL-INSERT"
+    exclude:
+      - "数据提取语句"
+      - "UNION"
+
+  - family: "sqli.time"
+    context: "query"
+    also_contexts: ["body"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "timing"
+    risk_tier: "P"
+    safe_marker: "SLEEP(3) / pg_sleep(3) / WAITFOR DELAY"
+    source: "SQL Injection/README.md#Time Based Injection"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "3/3 延迟 + 对照不延迟；生产 redteam 不做大规模时间盲注"
+    include:
+      - "SQL Injection/README.md#Time Based Injection"
+    exclude:
+      - "长时间 SLEEP（>5s）"
+      - "批量枚举"
+
+  - family: "ssti.arithmetic"
+    context: "query"
+    also_contexts: ["body"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "echo"
+    risk_tier: "P"
+    safe_marker: "{{7*7}}→49 / ${7*7} / <%= 7*7 %>"
+    source: "Server Side Template Injection/Python.md#Universal Payloads"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "只证模板求值；os.popen/subprocess 等 RCE 链不导入；用 7*7 与 8*8 交叉验证"
+    include:
+      - "Server Side Template Injection/Python.md#Django - Basic Injection"
+      - "Server Side Template Injection/Intruder/ssti.fuzz"
+    exclude:
+      - "os.popen / subprocess / 写文件"
+      - "RCE 利用链"
+
+  - family: "cmdi.benign"
+    context: "query"
+    also_contexts: ["body", "header"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "echo"
+    risk_tier: "P"
+    safe_marker: "id / whoami / echo <rand>"
+    source: "Command Injection/Intruder/command-execution-unix.txt"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "只允许 id/whoami/hostname/echo <rand>；netstat/ls/cat shadow 等裁剪；禁止反连 shell"
+    include:
+      - "Command Injection/Intruder/command-execution-unix.txt"
+      - "Command Injection/Intruder/command_exec.txt"
+    exclude:
+      - "netstat / ls / cat /etc/shadow"
+      - "reverse shell / 下载执行"
+      - "写文件"
+
+  - family: "xxe.classic"
+    context: "body"
+    also_contexts: ["query"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "echo"
+    risk_tier: "P"
+    safe_marker: "已知文件 marker（/etc/hostname、C:\\Windows\\win.ini）"
+    source: "XXE Injection/Files/Classic XXE - etc passwd.xml"
+    license: "MIT"
+    enabled: true
+    status: "p0"
+    note: "只读固定短文件；OOB 用唯一 token；Billion Laugh/DoS 不导入"
+    include:
+      - "XXE Injection/Files/Classic XXE - etc passwd.xml"
+      - "XXE Injection/Files/Classic XXE B64 Encoded.xml"
+      - "XXE Injection/Files/XXE PHP Wrapper.xml"
+    exclude:
+      - "Billion Laugh / DoS"
+      - "读取密钥/大文件"
+      - "内网 SSRF 链"
+
+  - family: "nosql.boolean"
+    context: "json"
+    also_contexts: ["body"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "boolean"
+    risk_tier: "P"
+    safe_marker: "$gt / $ne / $where 恒真对照"
+    source: "NoSQL Injection/Intruder/MongoDB.txt"
+    license: "MIT"
+    enabled: true
+    status: "p1"
+    note: "只做认证绕过/布尔差分；insert/update 语句不导入；需正常响应对照"
+    include:
+      - "NoSQL Injection/Intruder/MongoDB.txt"
+      - "NoSQL Injection/Intruder/NoSQL.txt"
+    exclude:
+      - "db.injection.insert / update / delete"
+      - "数据导出"
+
+  - family: "lfi.knownfile"
+    context: "query"
+    also_contexts: ["path"]
+    encoding: "url"
+    also_encodings: ["raw", "double_url"]
+    signal: "echo"
+    risk_tier: "P"
+    safe_marker: "/etc/hostname、C:\\Windows\\win.ini"
+    source: "File Inclusion/Intruders/Linux-files.txt"
+    license: "MIT"
+    enabled: true
+    status: "p1"
+    note: "只读固定短文件；LFI2RCE.py 与写日志不导入；每参数 ≤10 请求"
+    include:
+      - "File Inclusion/Intruders/Linux-files.txt"
+      - "File Inclusion/Intruders/Windows-files.txt"
+      - "File Inclusion/Intruders/List_Of_File_To_Include.txt"
+      - "Directory Traversal/Intruder/directory_traversal.txt"
+    exclude:
+      - "LFI2RCE.py"
+      - "日志投毒 / 写文件"
+      - "读取密钥"
+
+  - family: "ssrf.oast"
+    context: "query"
+    also_contexts: ["body", "json"]
+    encoding: "raw"
+    also_encodings: ["url"]
+    signal: "oast"
+    risk_tier: "P"
+    safe_marker: "唯一 OAST token"
+    source: "Server Side Request Forgery/README.md#Basic SSRF"
+    license: "MIT"
+    enabled: true
+    status: "p1"
+    note: "只验证回连；cloud metadata/内网地址不导入；不复用 token"
+    include:
+      - "Server Side Request Forgery/README.md"
+    exclude:
+      - "SSRF-Cloud-Instances（metadata）"
+      - "内网端口扫描"
+      - "文件读取链"
+
+  - family: "graphql.introspection"
+    context: "body"
+    also_contexts: ["json"]
+    encoding: "raw"
+    also_encodings: []
+    signal: "echo"
+    risk_tier: "P"
+    safe_marker: "__typename / IntrospectionQuery"
+    source: "GraphQL Injection/README.md#Introspection"
+    license: "MIT"
+    enabled: true
+    status: "p1"
+    note: "只做 introspection 与只读查询；mutation/批量攻击不导入"
+    include:
+      - "GraphQL Injection/README.md"
+    exclude:
+      - "mutation / 批量写入"
+      - "深度/复杂度攻击"

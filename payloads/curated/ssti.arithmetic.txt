@@ -1,0 +1,11 @@
+# family: ssti.arithmetic
+# source: PayloadsAllTheThings/Server Side Template Injection/Python.md#Universal Payloads
+# signal: echo | risk: P | 只证模板求值；7*7=49, 8*8=64 交叉验证
+{{7*7}}
+{{8*8}}
+${7*7}
+${8*8}
+<%= 7*7 %>
+<%= 8*8 %>
+#{7*7}
+#{8*8}

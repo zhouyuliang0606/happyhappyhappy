@@ -1,0 +1,10 @@
+# family: sqli.boolean
+# source: PayloadsAllTheThings/SQL Injection/README.md#Boolean Based Injection
+# signal: boolean | risk: P | 恒真/恒假必须成对使用
+1 AND 1=1
+1 AND 1=2
+' AND '1'='1
+' AND '1'='2
+1) AND (1=1)
+1) AND (1=2)
+1 AND 1=1 --

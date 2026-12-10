@@ -1,0 +1,11 @@
+# family: sqli.error
+# source: PayloadsAllTheThings/SQL Injection/README.md#Entry Point Detection
+# signal: error | risk: P | encoding: raw first (probe layer may URL-encode)
+# 只用于触发数据库报错特征；不含 UNION/堆叠/拖库。
+'
+"
+') --
+1'
+1)
+';
+") --

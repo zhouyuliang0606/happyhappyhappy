@@ -1,0 +1,11 @@
+# family: cmdi.benign
+# source: PayloadsAllTheThings/Command Injection/Intruder/command-execution-unix.txt
+# signal: echo | risk: P | 只允许 id/whoami/echo；PFRAND 由探针层替换为随机串
+;id
+|id
+$(id)
+`id`
+&&id
+;whoami
+|whoami
+;echo PFRAND
