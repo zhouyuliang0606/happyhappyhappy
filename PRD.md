@@ -1,6 +1,29 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.4 ｜ 状态：设计收口版
+> 版本 v1.8 ｜ 状态：设计收口版（自测红队档 + 多 Agent 协作 + 复盘成长 + 对抗式复核 + 自定义 Agent / 记忆 Wiki）
+>
+> **v1.8 变更**（固定+自定义子 Agent、记忆 Wiki）：
+> 1. **新增 §15.22 自定义子 Agent**：固定 profile 为底座，orchestrator 可起草 `agent_spec`；权限只收窄、工具取交集、必须声明 `output_schema`，冒烟+审批+版本化后才 active。
+> 2. **新增 §15.23 记忆 Wiki**：Markdown + YAML frontmatter 为真相源，FTS5/BM25 检索，**不做 RAG/向量**；run/target/global 三层，global 需晋升门槛；压缩直接采用 ARTEX noa 规则。
+> 3. **数据模型 v1.8 增量**：`agent_spec` / `memory_doc` 两表（33 → 35）；`agent_run` 加 `spec_id/spec_version`（§8）。
+> 4. **§12.11/12.12 加验收**；§10 加自定义 agent 越权/膨胀风险；§9 定技术栈 A（Fastify+TS），清理 FastAPI/uvicorn 残留，并记录 DeepSeek 接入/复用边界。
+> 5. **执行/产品契约**：新增 API/DTO 与任务状态机、Web 页面与交互、执行沙箱与工具网关、P0 实施计划四份规格（§9）。
+>
+> **v1.7 变更**（critic 对抗式复核）：
+> 1. **新增 §15.21 对抗式复核**：结果节点临时起只读 `critic`，成功挑缺陷、失败给方向；材料性反驳阻断 `confirmed`；用户决定是否转发主 agent。
+> 2. **数据模型 v1.7 增量**：`critique` 表（32 → 33）；`agent_run.profile` 增加 `critic`（§8）。
+> 3. **§15.19 角色加 `critic`**；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清“ARTEX 能写/能打穿，限制的是本产品执行环境”。
+>
+> **v1.6 变更**（复盘与成长闭环）：
+> 1. **新增 §15.20 复盘与成长**：每次 run 后生成运行复盘 → 提炼候选 lesson → 校验 → 应用到规则/证明标准/prompt/模型路由 → 指标回看；三层 scope（run/target/global），无证据不升级。
+> 2. **数据模型 v1.6 增量**：`retrospective` / `lesson` / `lesson_action` 三表（29 → 32）；`agent_run.profile` 增加 `retro`（§8）。
+> 3. **§9 增加 Phase 4 · 复盘与成长**；§12.9 加验收；§10 加“经验学歪/记忆污染”风险。
+>
+> **v1.5 变更**（自测红队档 + 临时子 Agent 协作）：
+> 1. **自测新增强度轴**：`intensity = safe | standard | redteam`，与 R/P/W/D 正交；`redteam` 只给 `base_url + scope` 即可启动，OpenAPI/账号为可选增强（§5.10）。
+> 2. **多 Agent 协作协议**：1 个常驻 `orchestrator` + 临时子 agent（`scout` / `hunter` / `verifier` / `advisor`，用完即弃）+ 确定性 `judge`；任务包与 `output_schema` 由 orchestrator 定义，子 agent 不写库（§15.19）。
+> 3. **工具面**：浏览器只做 Playwright/CDP（非桌面控制），命令执行走精选工具集 + 录制代理 + guard；不接破甲提示词，拒答用授权上下文/验证式模板/模型池/人工兜底处理（§15.19、§12.8）。
+> 4. **数据模型 v1.5 增量**：`agent_run` / `payload_family` / `agent_message` 三表（26 → 29），`exploration_node.payload` 约定 `author/intent_id/profile/lease_owner/budget_requests`（§8）。
 >
 > **v1.4 变更**（设计收口与一致性对齐）：
 > 1. **修正 v1.3“3 天 4.3M 上下文”过度假定**：bounty 与深度自测定位修正为 **“快检（5–30 分钟确定性扫盘）+ 深度攻坚（1–4 小时，支持跨天暂停/`resume`）”**。上下文以 **Tier 1 无损归档 + 业务对象摘要（`compactFinding`）+ 跨会话 `memory`** 为核心（Tier 2/3 连续蒸馏降为可选，不作为默认硬门槛）。
@@ -96,7 +119,7 @@
 | 不是 | 理由 |
 |---|---|
 | 红队/打穿工具 | 不做 getshell、不做横向、不做持久化 |
-| AI 自由探索 | LLM 只占 20%，且只出"候选"不出"确认" |
+| **AI 无边界自由发挥** | 探索由 LLM 驱动，但终点固定在“证明”；候选不等于确认，硬边界由代码强制（§15.15 / §15.19） |
 | 通用扫描器平台 | 只服务自己的 Web 应用，不做内网/AD/云 |
 | 越狱/破甲应用 | 不需要，且是产品化负资产 |
 
@@ -161,7 +184,7 @@
 | C2 / 隧道 / webshell / 载荷托管 | 超出"验证"定位 |
 | 子域枚举 / 内网扫描 / AD 横向 | 目标是自己已知的 Web 应用 |
 | **利用与后渗透**（exploit / 提权 / 横向 / 持久化） | **终点在证明，不在拿下**。证据齐全即停，见 §15.15 |
-| 破甲提示词 | 判定交给规则，不需要模型自由发挥 |
+| 破甲提示词 | 不绕过模型安全策略；拒答用授权上下文 + 验证式任务模板 + 模型池 + 人工兜底解决（§15.19） |
 | 自更新 / 卡密 / 设备绑定 | 内部产品 |
 | 多租户 / 计费 | 单机版，一人一实例 |
 | **用户系统 / 登录 / RBAC**（v0.7） | 单机部署，监听 127.0.0.1；自己写登录反而是攻击面 |
@@ -229,6 +252,8 @@ write_op:
 
 **只有 E1/E2 进 Critical 门禁。**
 
+> **v1.5/v1.6**：认证/授权 + 注入家族的可执行证明标准见 [`docs/证明标准-v1.md`](docs/证明标准-v1.md)（每条带来源、对照、反例与取数上限）。
+
 ### 5.3 判定结果三态
 
 ```
@@ -276,8 +301,12 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 | 覆盖率账本 | **核心产出** | 参考项，不展示 |
 
 > **关键约束：bounty profile 下必须校验授权凭证**（授权书编号 / 范围 / 有效期），无凭证拒绝启动。这不是合规姿态，是功能需求——平台被用于未授权目标时，平台方担责。
+>
+> **v1.5**：`profile` 管“为谁跑”（selfcheck/bounty），`intensity` 管“跑多深”（safe/standard/redteam），两者正交，见 §5.10。
 
 ### 5.6 判定三层管线（v0.4 新增）
+
+> **v1.8**：确定性判定的可执行规格见 [`docs/判定引擎规格.md`](docs/判定引擎规格.md)（15 条标准 → 策略 → 证据 → 三态；ARTEX 取舍表在同文档）；P0 的 control/attack/truth 步骤见 [`docs/P0探针规格.md`](docs/P0探针规格.md)。
 
 > **v0.3 的错误假设**：判定全交规则。实测证明 YAML 无法覆盖语义判断（回放验证：A1/A2 误判 5/81）。
 > **修正**：判定是三件事，难度不同，不该用同一个执行者。
@@ -552,6 +581,40 @@ class Interrupt:
 | **W 档回滚失败兜底** | 创建测试对象成功（200），但提取不到 `new_id` 或 `DELETE` 清理失败 | 立即暂停后续所有 W 档动作，写入 `cleanup_pending` 人工清理清单，并在报告顶部标红提示，避免向测试/授权环境写入脏数据；同账号的 `update` 型 W 操作加串行锁，防止并发覆盖快照 |
 | **去重与复测判重（`finding_case`）** | 同一个根因在多个路径/参数上反复刷屏，或判不出 `duplicate` | 引入 `dup_key`（确定性规则去重）+ `finding_case` / `finding_case_member` / `finding_case_block`（根因归并 + 已否决黑名单）；`finding` 状态统一采用 **9 态**（`pending / in_progress / confirmed / resolved / fixed / false_positive / ignored / duplicate / risk_accepted`），由服务端白名单校验不写死 CHECK |
 
+### 5.10 自测强度与红队档（v1.5 新增）
+
+> 自测不是只跑配置检查。最高强度档允许**只给 `base_url` + `scope`**，由引擎自动建面并做主动红队验证；OpenAPI、账号、流量导入都是可选增强，不是启动门槛。
+
+**三档强度（与 R/P/W/D 四档正交）：**
+
+| intensity | 最小输入 | 允许动作 | 默认环境 | 产出 |
+|---|---|---|---|---|
+| `safe` | URL + scope | R + 良性 P；不写、不批量、不爆破、低 rps | 生产 | 只读红队报告 + 覆盖账本 |
+| `standard` | URL + scope（建议带账号/OpenAPI） | R + P；可做身份替换与真值比对 | staging | 完整 finding + 修复建议 |
+| `redteam` | URL + scope（账号/OpenAPI 可选） | R + P + 模型驱动深挖；W 需显式开启并声明回滚 | staging / 授权生产 | finding + 链 + 复测脚本 |
+
+**能力边界（只给 URL + scope 时）：**
+
+| 能测 | 需要账号才能测 | 默认不做 |
+|---|---|---|
+| 匿名未授权、暴露面、公开参数注入、CORS/头、开放重定向、SSRF/OAST、JS 密钥、公开上传探针、只读业务逻辑 | IDOR/水平越权、垂直越权、角色字段篡改、多租户隔离、可见性差集 | W 写操作（需显式开启）、批量枚举、爆破、D 破坏性 |
+
+**生产 redteam 安全策略：**
+
+- 只读 + 良性 P；W 必须显式开启、声明回滚、使用测试账号与测试对象；D 禁止。
+- 每条 finding 只取证明所需最小样本，不下载全量；报告脱敏。
+- 低 rps + 时间窗 + 连续 429/403 熔断；WAF 命中判 `inconclusive`。
+- OAST 用一次性 token，只验证回连，不访问内网 metadata。
+- 支持 kill switch，随时叫停并保留已产出证据。
+
+**覆盖账本（核心产出）：** 每个接口必须写清 `tested / skipped / reason`。只给 URL 时，身份相关项标 `skipped: missing_identity`，不得把“没测”写成 `not_vuln`。
+
+**授权与审批分离：**
+
+- `authorization`（授权）在项目开始时一次性登记：scope、授权书/授权编号、有效期、时间窗；缺失或范围歧义时拒绝启动或询问一次。
+- `approval`（审批）只对 W、D、批量枚举、高代价分叉触发；R/P 在 scope 内逐步免审。
+- selfcheck 默认“自有资产”，bounty 必须校验授权台账（见 §5.5）。
+
 ---
 
 ## 6. 功能需求
@@ -581,7 +644,10 @@ class Interrupt:
 | F2.7 | IDOR 双账号差分 | P | 必须用**标识画像**判归属，不能只看状态码 |
 | F2.8 | 上传探针 | P | 上传只做算术的探针文件，验证解析后立即删除 |
 | F2.9 | JWT 校验缺陷（alg=none/弱密钥/未验签） | P | 不发破坏性请求 |
-| F2.10 | 业务逻辑基础项（金额/状态机/ID 可预测） | P/C | 默认 P，需 C 的单独申请 |
+| F2.10 | 业务逻辑基础项（金额/状态机/ID 可预测） | P | 默认 P；涉及写/破坏时升 W/D 并走审批 |
+| F2.11 | 红队档自动建面与主动验证（`intensity=redteam`） | P | 只给 `base_url + scope` 也能启动；输出覆盖账本与 skipped 原因 |
+
+> **Payload 资产（v1.8）**：种子清单见 `payloads/families.yaml`（10 族，P0 6 / P1 4）；只存元数据，原文在 `payloads/curated/`，不进入 LLM 上下文。规则见 `payloads/README.md`。
 
 **每个检查的产出统一**：`{check_id, endpoint, verdict, evidence_ref[], severity}`
 
@@ -667,6 +733,10 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 >
 > - **Phase 1 必建（12 张）**：`project`、`asset`、`scope_rule`、`action_catalog`、`run`、`decision`、`account`、`probe`、`evidence`（含 `probe_id` / `session_role` / `step_index` / `position`）、`finding`（9 态）、`coverage`、`retest`
 > - **Phase 2 & 治理扩展（按需启用，14 张）**：`exploration_node`（7 类节点：`begin|goal|intent|fact|finding|hint|digest`）、`exploration_edge`（5 种边：`spawns|derived_from|yields|proves|covers`）、`finding_case` / `finding_case_member` / `finding_case_block`（根因归并 + 黑名单）、`finding_relation`、`chain`、`arbitration`、`intervention`、`intercept_rule`、`cleanup_pending`、`archive`、`llm_record`、`notification_channel`
+> - **v1.5 追加（3 张，26 → 29）**：`agent_run` / `payload_family` / `agent_message`（见下方 v1.5 增量）。
+> - **v1.6 追加（3 张，29 → 32）**：`retrospective` / `lesson` / `lesson_action`（见下方 v1.6 增量）。
+> - **v1.7 追加（1 张，32 → 33）**：`critique`（见下方 v1.7 增量）。
+> - **v1.8 追加（2 张，33 → 35）**：`agent_spec` / `memory_doc`（见下方 v1.8 增量）。
 
 ```sql
 project(id, name, env, created_at)
@@ -681,15 +751,18 @@ action_catalog(id, name, tier[R|P|W|D], effect[read|probe|write|destructive], ti
 
 run(id, project_id, tier[R|P|W|D], status[pending|running|paused|settling|done|failed|aborted],
     paused_by, baseline_run_id, snapshot_id, approval_by, started_at, finished_at,
-    state_path, profile)                  -- v0.3: 'selfcheck' | 'bounty'
+    state_path, profile, intensity[safe|standard|redteam])
+                                          -- profile v0.3: selfcheck | bounty；intensity v1.5
 
 decision(id, run_id, action, target, verdict[allow|ask|deny], reason, ts)  -- 闸门裁决日志
 
-evidence(id, run_id, probe_id, session_role, step_index, position,
-         req_raw, resp_raw, req_sha256, resp_sha256,
-         tool, tool_version, tool_sha256, ts)
+evidence(id, run_id, probe_id, session_role, step_index,
+         purpose[control|positive|attack|truth|baseline|followup], position,
+         req_head, resp_head, req_raw, resp_raw,
+         req_sha256, resp_sha256, norm_sha256, body_path, body_bytes,
+         duration_ms, tool, tool_version, tool_sha256, ts)
 
-finding(id, run_id, check_id, endpoint, param, verdict, severity,
+finding(id, run_id, probe_id, check_id, standard_id, endpoint, param, verdict, severity,
         evidence_ids[], dup_key,
         status,                           -- 9 态（服务端白名单校验）：pending|in_progress|confirmed|resolved|fixed|false_positive|ignored|duplicate|risk_accepted
         risk_accepted_until, owner,
@@ -718,7 +791,8 @@ retest(id, finding_id, ts, result[reproduced|fixed|inconclusive], evidence_id)
 -- v1.2 身份层：账号池 + 探测单元
 account(id, project_id, role, auth_type, secret_ref, profile, enabled, created_at)
 probe(id, run_id, check_id, kind[idor|priv|anon], endpoint, param,
-      hypothesis, expected_evidence, verdict, reason, created_at, finished_at)
+      standard_id, standard_version, strategy, strategy_version, tier[R|P|W|D],
+      budget_json, plan_json, hypothesis, expected_evidence, verdict, reason, created_at, finished_at)
 
 -- 协同治理与运行时扩展
 arbitration(id, run_id, finding_id, rule_says, llm_says, disagreement,
@@ -732,6 +806,76 @@ llm_record(id, run_id, task_id, worker, model, input_tokens, output_tokens, cach
            input_summary, output_summary, duration_ms, ts)
 notification_channel(id, name, kind, enabled, config, mode[realtime|digest], filter)
 ```
+
+#### v1.5 增量（多 Agent 与 payload 资产，26 → 29 张）
+
+```sql
+-- 临时子 agent 每次派发一条记录；status 含 refused，用于拒答率统计
+agent_run(id, run_id, intent_id, profile[scout|hunter|verifier|advisor], model,
+          status[pending|running|done|failed|blocked|refused],
+          budget_requests, used_requests, output_schema, result_ref,
+          error, started_at, finished_at)
+
+-- payload 资产注册表：只存元数据与来源，不把 payload 原文灌进 LLM 上下文
+payload_family(id, family, context[query|body|path|header|cookie|json|multipart],
+               encoding[raw|url|double_url|unicode|html],
+               signal[error|boolean|timing|oast|echo],
+               risk_tier[R|P|W|D], safe_marker, source, license, enabled)
+
+-- 子 agent 的反问/建议/结果消息；orchestrator 校验后落 exploration_node
+agent_message(id, run_id, intent_id, author, kind[question|suggestion|result],
+              confidence[observed|inferred], payload, evidence_refs, created_at)
+```
+
+`exploration_node.payload` 约定字段：`author` / `intent_id` / `profile` / `lease_owner` / `budget_requests`（JSON 内约定，不新增列）。`probe.kind` 枚举同步扩展为 `idor|priv|anon|tamper|flow|race|idem|graphql|ws`（服务端白名单校验）。
+
+#### v1.6 增量（复盘与成长，29 → 32 张）
+
+```sql
+retrospective(id, run_id, summary, coverage_json, metrics_json, report_path, created_at)
+
+lesson(id, project_id, source_run_id, scope[run|target|global], target,
+       category[rule|proof|prompt|model|surface|tool], title, statement,
+       evidence_refs, occurrences, confidence[low|medium|high],
+       status[candidate|validated|applied|retired], expires_at, created_by, created_at)
+
+lesson_action(id, lesson_id,
+              action_type[rule_gate|regression_case|proof_update|prompt_update|model_route|surface_heuristic],
+              target_ref, status[proposed|approved|done|rejected], owner,
+              applied_at, metric_before, metric_after)
+```
+
+**v1.6 约束**：`lesson.evidence_refs` 为空只能是 `candidate`；`global` 需 ≥3 次独立运行或人工批准；`target` 必须有 `expires_at`；`lesson_action` 应用前必须重跑校准集，指标下降回滚。
+
+#### v1.7 增量（对抗式复核，32 → 33 张）
+
+```sql
+critique(id, run_id, intent_id, target_ref, author, model,
+         verdict_challenge[confirm|downgrade|need_evidence|no_material_objection],
+         material_defects, alternative_explanations, missing_evidence, suggested_next_steps,
+         confidence[low|medium|high], what_would_change_mind,
+         decision[pending|accepted|rejected|need_evidence|ignored],
+         forwarded_to_main, user_note, created_at, resolved_at)
+```
+
+**v1.7 约束**：`critic` 只读、不碰目标、不写 finding；`material_defects` 非空时 `verdict_challenge` 至少为 `need_evidence` 或 `downgrade`；材料性反驳未解决前不得维持 `confirmed`；只有用户勾选的 critique 才 `forwarded_to_main`。
+
+#### v1.8 增量（自定义 Agent 与记忆 Wiki，33 → 35 张）
+
+```sql
+agent_spec(id, version, name, base_profile[scout|hunter|verifier|advisor|retro|critic],
+           system_prompt, tools, tier[R|P|W], budget, output_schema,
+           status[draft|validated|active|retired], created_by, approved_by,
+           expires_at, metrics_json, created_at)
+
+memory_doc(id, path UNIQUE, scope[target|global], project_id, target,
+           title, summary, tags, body_sha256, source_run_id, confidence[low|medium|high],
+           status[candidate|validated|canonical|deprecated], expires_at, updated_at)
+```
+
+**v1.8 约束**：`agent_spec.tools` 必须是 base_profile 工具的子集；`tier` 不得超过当前 run；自定义 prompt 不得覆盖 scope/tier/证据/输出契约；`agent_run` 增加 `spec_id/spec_version`；`memory_doc` 的真相源是 `memory/**.md`，DB 只做索引，**不做向量/RAG**。
+
+**v1.8 执行层补充**：`probe` 加 `standard_id/standard_version/strategy/strategy_version/tier/budget_json/plan_json`；`evidence` 加 `purpose/duration_ms/body_path/body_bytes/req_head/resp_head`；`finding` 加 `probe_id/standard_id`。
 
 **约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可按 Phase 1 → Phase 2 演进。`side_question` 已在 v1.3 取消，不再建表。
 
@@ -767,8 +911,17 @@ notification_channel(id, name, kind, enabled, config, mode[realtime|digest], fil
 │   → finding_case 判重归并                              │
 │   → inconclusive 进仲裁队列（不阻塞 run，仅阻塞 G4）   │
 │   → report.md / report.html / CI json / 复测脚本       │
+└────────────────────────┬───────────────────────────────┘
+                         │ 报告之后，异步
+                         ▼
+┌────────────────────────────────────────────────────────┐
+│ Phase 4 · 复盘与成长                                    │
+│   运行复盘 → 候选 lesson → 校验 → 应用 → 指标回看      │
+│   三层 scope：run / target / global；不自动改规则       │
 └────────────────────────────────────────────────────────┘
 ```
+
+> 结果节点（confirmed / inconclusive / 链锚点）可触发 §15.21 `critic` 复核；critic 只读，用户决定是否转发主 agent。材料性反驳未解决前，结果只能保持 `inconclusive`。
 
 ### 技术选型（v0.8：TS + Python 双栈）
 
@@ -776,16 +929,30 @@ notification_channel(id, name, kind, enabled, config, mode[realtime|digest], fil
 
 | 层 | 技术 | 职责 | 理由 |
 |---|---|---|---|
-| **前端** | Vue 3 + TypeScript + Vite | 四个页面（配置/任务/报告/仲裁） | 类型安全 + 组件生态 |
+| **前端** | Vue 3 + TypeScript + Vite | 五个页面（配置/任务/报告/仲裁/成长） | 类型安全 + 组件生态 |
 | **API + 编排** | **Fastify + TypeScript** | 任务队列、run 状态机、DB、报告渲染、DTO | **有状态的东西集中在 Node** |
 | **采集** | **Python 3.11** | playwright、httpx、bundle 解析 | 爬虫生态最强 |
 | **判定** | **Python 3.11** | 规则引擎、YAML、LLM 调用 | PyYAML + LLM SDK 首选 |
 | **共享类型** | `packages/shared/src/dto.ts` | Finding / Evidence / Run / Surface | 一份定义，前端后端同时校验 |
 | **通信** | Node `spawn` Python，stdout 走 **JSONL** | 事件流 | 崩溃隔离 + core 可独立跑 |
-| **存储** | SQLite（better-sqlite3，**Node 侧**） | 统一收敛 Schema（Phase 1 12 表 + 扩展 14 表） | 零配置，同步 API |
+| **存储** | SQLite（better-sqlite3，**Node 侧**） | 统一收敛 Schema（Phase 1 12 + 扩展 14 + v1.5/v1.6 6 表，共 32 张） | 零配置，同步 API |
 | **认证** | **无**（监听 `127.0.0.1:5090`） | — | 网络层隔离零漏洞 |
 | **工具** | httpx / nuclei / trivy / playwright / ffuf / 自建 OAST | Python 侧 spawn | 6 个封顶 |
 | **分发** | Docker 双 runtime 镜像 | — | `docker compose up` 一行启动 |
+
+> **v1.5 工具边界**：`playwright` 只作为浏览器工具（CDP/截图/运行时抓包），不做桌面控制；命令执行走精选工具集 + 录制代理 + guard，不提供宿主裸 shell/PowerShell（详见 §15.19）。
+>
+> **关于 ARTEX 的能力（v1.7 澄清）**：ARTEX 本身**能写、能打穿**（Bash/Kali + 开放 intent + pentest/exploit 角色）；本产品限制的是**执行环境（sandbox 容器）和档位（R/P/W/D）**，不是 ARTEX 的能力。不要把“我们只证明”误读成“ARTEX 不能写”。
+>
+> **v1.8 技术栈决定（SSH 对远端实测）**：已选 **A：Node 20 + Fastify + TS + better-sqlite3 + Python 3.11**；仓库待补 `packages/api|web|shared`。`deploy/requirements.txt` 已移除 FastAPI/uvicorn/pydantic 残留。前端框架待定：现有设计是 Vue 3；若复用 DeepSeek 的 Web UI，必须以它的仓库/许可证为准（官方 UI 不一定开源，且可能不是 Vue）。**未补 `packages/` 前 Docker 构建仍会失败。**
+>
+> **LLM 接入（DeepSeek）**：优先用 OpenAI 兼容协议，`base_url=https://api.deepseek.com`，模型 `deepseek-chat` / `deepseek-reasoner`；流式 SSE、重试、token 记账走 `llm_profiles` / `llm_record`。注意：DeepSeek 的 `web_search` 只在其 Anthropic 兼容端点可用，OpenAI 协议会拒绝；需要搜索时单独配 Anthropic 协议 profile。
+>
+> **第三方 UI/代码复用**：复用 DeepSeek 或其他仓库前先核对 LICENSE、是否允许商用/改配、品牌与素材授权；官方 API 示例（OpenAI 兼容）可直接参考，Web UI 源码不要默认“直接抄”。
+>
+> **v1.8 API 契约**：Fastify 路由、DTO、JSONL/SSE、run/probe 状态机见 [`docs/API-DTO与任务状态机.md`](docs/API-DTO与任务状态机.md)。
+>
+> **v1.8 Web/沙箱**：页面与交互见 [`docs/Web页面与交互规格.md`](docs/Web页面与交互规格.md)；执行隔离与 tool gateway 见 [`docs/执行沙箱与工具网关规格.md`](docs/执行沙箱与工具网关规格.md)。
 
 **架构红线（三条，违反任一条就重构）：**
 
@@ -857,6 +1024,10 @@ core/       Python：无状态 CLI，JSONL 输出
 | 规则库维护成本 | 规则 YAML 化 + 覆盖率账本驱动优先级 |
 | **人工队列积压**（v0.5） | 仲裁量超阈值时自动降级：`priority < 0.5` 的改走 LLM + 抽查；每日上限 N 条（默认 20），超出顺延；连续 3 天积压则告警并暂停新 run |
 | **仲裁缺位**（v0.5） | 无裁决人时不得出报告（G4 门禁加一条：存在未决仲裁则阻塞） |
+| **模型拒答/消极执行**（v1.5） | 授权上下文（自有资产/授权台账）+ 验证式任务模板 + 工具承载动作 + `llmpool` 拒答路由 + 人工兜底；用 3 模型 × 5 措辞 × 10 probe 的实验量拒答率，未达标不扩红队档 |
+| **经验学歪/记忆污染**（v1.6） | lesson 必须带 `evidence_refs`；`global` 需 ≥3 次独立运行或人工批准；`target` 带过期；应用前重跑校准集，指标下降回滚；用户可 pin/删除 |
+| **critic 噪音/夺权/瓶颈**（v1.7） | 只对结果节点触发；材料性门槛（具体替代解释/证据矛盾/缺对照）；允许“无材料性反驳”；每 run 限额与缓存；critic 无网络/不写库/不派任务；用户未回复按严重度超时处理 |
+| **自定义 agent 越权/膨胀**（v1.8） | base profile + 工具交集 + tier 上限 + prompt 硬约束最后拼 + 冒烟/审批 + TTL/数量上限 + 指标退役 |
 
 ---
 
@@ -935,6 +1106,47 @@ core/       Python：无状态 CLI，JSONL 输出
 - [ ] **仲裁量可控**：单轮进入人工队列的条目 ≤ 总量的 15%（超了说明前两层有问题）
 - [ ] **`both_wrong` 有产出**：每季度至少产出 1 个新判定维度（这是最有价值的信号）
 - [ ] **G4 门禁**：存在未决仲裁时不得出最终报告（阻塞而非降级）
+
+### 12.8 自测红队档（v1.5 新增）
+
+- [ ] 只给 `base_url + scope` 能启动 `intensity=redteam`；OpenAPI/账号缺失时不阻断，只降级并记录 `skipped` 原因
+- [ ] 覆盖账本对每个接口给出 `tested / skipped / reason`；身份相关项标 `missing_identity`，不得写成 `not_vuln`
+- [ ] 生产 redteam 默认不写、不批量、低 rps；W 需显式开启并校验回滚；D 全部拒绝
+- [ ] 每条 confirmed 绑定证据与复测脚本，取数不超过配置上限
+- [ ] 模型拒答率实验：3 模型 × 5 种验证式措辞 × 10 个真实 probe，完成率/拒答率/编造率可量化；未达标时红队档只保留 `safe/standard`
+
+### 12.9 复盘与成长（v1.6 新增）
+
+- [ ] 每次 run 结束自动生成 `retrospective`（覆盖、三态、证据完整度、成本），不阻塞报告
+- [ ] 候选 lesson 必须带 `evidence_refs`；无证据只能 `candidate`，不能自动应用
+- [ ] `global` lesson 需 ≥3 次独立运行或人工批准；`target` lesson 必须有 `expires_at`
+- [ ] `lesson_action` 应用前重跑校准集与回归集；precision/recall 下降则回滚
+- [ ] 复盘指标可查：重复误报率、规则 precision/recall、复现率、拒答率、lesson 应用率
+
+### 12.10 对抗式复核（v1.7 新增）
+
+- [ ] `critic` 只在结果节点触发，不参与全程；只读、无网络、不写 finding
+- [ ] 成功结果必须给“材料性缺陷或 `no_material_objection`”，失败结果给“探针无效/被拦/路线封死/真没问题”分类与下一步
+- [ ] `material_defects` 非空时，`confirmed` 必须降为 `inconclusive`，直到补证或用户裁决
+- [ ] critic 输出在 UI 与结果并列展示；用户可讨论、勾选转发；未勾选不自动进主 agent
+- [ ] 每 run 有 critic 调用/成本上限；相同证据哈希缓存，不重复反驳
+- [ ] critic 裁决进 `critique` 表并回流 §15.20 lesson；`no_material_objection` 也有记录
+
+### 12.11 自定义子 Agent（v1.8 新增）
+
+- [ ] `agent_spec.tools` 是 base profile 工具的子集；`tier` 不超过当前 run；`prompt` 不覆盖 scope/tier/证据/输出契约
+- [ ] selfcheck R/P 冒烟通过自动 active；W 与自定义工具必须人工；bounty 全部人工
+- [ ] 每个 spec 有版本、TTL、数量上限；连续失败/指标差自动 retired
+- [ ] worker 通过 writeback 工具 append-only 写 fact/asset/finding，orchestrator 合并
+- [ ] `agent_run` 记录 `spec_id/spec_version`，可按 spec 统计成本/成功率/拒答率
+
+### 12.12 记忆 Wiki（v1.8 新增）
+
+- [ ] 真相源是 `memory/**.md` + YAML frontmatter；`INDEX.md` 与 FTS5 可从文件重建
+- [ ] 检索为 FTS5/BM25 + tags + 老化，**无向量依赖**
+- [ ] run 结束能写/更新 lesson wiki；`target` 有 `expires_at`；`global` 有 ≥3 次/人工晋升门槛
+- [ ] 不存原始响应/PII/Token；用户可 pin/删除；过期/指标下降标 `deprecated`
+- [ ] 热记忆 + 按需 recall 可用，引用带 `path`
 
 ---
 
@@ -1095,6 +1307,8 @@ memory:
 **这不是优化项，是正确性要求。** LLM API 对 tool_call/tool_result 的配对有硬校验，压缩拆开直接报错。
 
 ### 15.5 Agent 角色与组件边界（v1.4 统一版）
+
+> **v1.5 修订**：角色形态调整为 **1 个常驻 `orchestrator`（人类接口 + 唯一状态写者）+ 临时子 agent（`scout` / `hunter` / `verifier` / `advisor` / `retro`，一次任务用完即弃）+ 确定性 `judge` 工具**。下表保留为能力对照，协作协议见 §15.19。
 
 > **v1.4 收敛**：统一此前 v0.6（3 角色）、v1.3（引用 `mainagent`）、`artex-挖洞逻辑全量.md`（4 角色）的口径分歧，最终确定为 **3 个轻量化 Agent 角色 + 1 个确定性工具 + 1 个工作台操舵接口**：
 
@@ -1431,6 +1645,303 @@ ORDER BY id
 
 **每个原因配一句 hint** —— 报告里"为什么停、下一步怎么办"比"停了"有用得多。
 
+### 15.19 多 Agent 协作协议（v1.5 新增，落 ARTEX 的“主 agent 派活”形态）
+
+> 形态：用户只和常驻 `orchestrator` 对话；`orchestrator` 设计任务、组装上下文、派给临时子 agent；子 agent 一次只做一个 intent，返回结构化结果后销毁。**没有常驻 worker，也没有常驻 verifier/advisor。**
+>
+> 对应关系：`orchestrator` ≈ 原 `planner` + 工作台操舵；`scout/hunter/verifier` ≈ 原 `worker` 的三种 profile；`goals_init` 降为 orchestrator 的开局任务，不再单独常驻；`advisor` 为 v1.5 新增的只读审查角色；`retro` 为 v1.6 新增的只读复盘角色；`judge` 仍为确定性工具。
+
+#### 角色与权限
+
+| 组件 | 形态 | 权限 | 职责 | 禁止 |
+|---|---|---|---|---|
+| orchestrator | 常驻 | 无直接发包权 | 持有探索图/预算/目标；与用户讨论；派发 intent；合并结果；唯一状态写者 | 不亲自探测、不写 finding |
+| scout | 临时 | R | 建面、爬取、可见性差集 | 不发 P/W |
+| hunter | 临时 | R/P，可写沙箱脚本 | 深挖假设、换编码/方法/路径 | 不升 W/D、不再派生子 agent |
+| verifier | 临时 | R | 补证、真值比对、复现 | 不改结论 |
+| advisor | 临时 | 无网络工具 | 只读状态，反问问漏、提替代路线 | 不写图、不写 finding、不直接指挥 |
+| retro | 临时 | 无网络工具 | 读 run/证据/指标，生成运行复盘与候选 lesson | 不改规则、不写 finding、不自动应用 |
+| critic | 临时 | 无网络工具 | 只读结果 + 证据，成功挑缺陷、失败给方向；输出给用户 | 不改 verdict、不写 finding、不派任务、不碰目标 |
+| judge | 确定性工具 | — | 硬排除 → 证据包 → 语义分级 → 三态 | 不是 agent |
+
+#### 任务包（由 orchestrator 定义返回格式）
+
+```yaml
+task:
+  intent_id: it-0042
+  profile: hunter            # scout | hunter | verifier | advisor
+  goal: "验证 /api/order/{id} 的租户隔离"
+  context_pack:              # 只给相关切片，不给全图
+    endpoints: [...]
+    params: [...]
+    known_facts: [...]
+    previous_attempts: [...]
+    constraints: [...]
+  tools: [http_request, browser, oast, diff, payload_search]
+  budget: {requests: 30, seconds: 300}
+  output_schema:             # ★ 返回什么由 orchestrator 决定
+    verdict: "confirmed|inconclusive|not_vuln"
+    poc: "object|null"
+    evidence_refs: "array"
+    new_facts: "array"
+    next_hints: "array"
+    confidence: "observed|inferred"
+  stop_conditions: [...]
+```
+
+子 agent 只返回 `output_schema` 规定的内容，不直接写库；`orchestrator` 校验后合并。任务包必须含 `context_pack`，否则子 agent 会重复探索。
+
+#### 并发与预算
+
+- 每 wave 并行 2–4 个，按**机理不同**分（IDOR 线、注入线、暴露面线），不按接口数量堆并发。
+- 每个 intent 带 `budget_requests` 与 `lease`；超时/崩溃回收，标 `exhausted` 或 `blocked`，**不得标成功**。
+- 子 agent 深度固定为 1，不允许再派生；全局停止条件沿用 §15.16。
+- advisor 连续两轮无新建议 → 收 wave。
+
+#### 工具面与沙箱
+
+| 分组 | 工具 | 用途 | 边界 |
+|---|---|---|---|
+| 建面 | `surface_build` | 触发爬虫 / JS bundle / OpenAPI / 流量导入，产出 endpoint × param | 只读；结果落 surface，不直接判定 |
+| 建面 | `surface_query` | 查接口、参数、各角色可见性 | 只读 |
+| 建面 | `fingerprint` | 框架 / 中间件 / 版本指纹 | 只做轻量识别，不跑 14k 模板 |
+| HTTP | `http_request` | 原始请求：方法 / 头 / 体 / 角色 / 重定向 / 编码 | 走 G3；记录流量 |
+| HTTP | `http_repeater` | 重放已捕获请求并做单点变异 | 一次只改变量；保留原始请求 |
+| HTTP | `diff` | 基线 / 攻击 / 真值三路对比（归一化 + 结构 diff） | 只比较，不判定 |
+| 浏览器 | `browser` | Playwright/CDP：navigate / click / fill / evaluate / network_log / screenshot | **不是桌面控制**；只开目标/证据页；不按 F12 |
+| 带外 | `oast` | 申请 token、轮询回连、列出命中 | 一次性 token；不访问内网 metadata |
+| Payload | `payload_search` | 按上下文/编码/信号/风险查 `payload_family` | 只回元数据，不回原文 |
+| Payload | `encode_decode` | URL / Base64 / Unicode / HTML / JSON 编解码 | 只做变换，不执行 |
+| 执行 | `script_sandbox` | 一次性 Python/JS 探针 | CPU/内存/超时/egress 白名单；工作目录隔离 |
+| 执行 | `external_tool` | 精选外部工具（nuclei/ffuf 等） | 只允许白名单；限速；录制代理 |
+| 身份 | `session` | 登录、Token 健康检查、Cookie jar、角色切换 | 每角色隔离；不混用会话 |
+| 业务逻辑 | `flow_state` | 记录/回放多步状态机（下单→支付→退款），检测状态跳跃/越权状态 | 只读或 W 档；不批量；每步留证据 |
+| 业务逻辑 | `idempotency_replay` | 同一请求/序列重复提交，检测幂等与重放缺陷 | 限速；用测试对象；不重复写真实数据 |
+| 业务逻辑 | `race_burst` | 受控并发（小窗口 N 次），检测竞态/限购/提现 | 需显式开启；并发上限；只对测试对象 |
+| 业务逻辑 | `value_tamper` | 金额/数量/状态/优惠券字段单点篡改 | 一次只改一个字段；W 需回滚 |
+| API 专用 | `graphql` | introspection、单查询、批量、字段级鉴权 | 限深/限量；不拖库 |
+| API 专用 | `websocket` | 建连、发帧、收帧、记录握手与消息 | 只连目标；限时长；不持久化连接 |
+| API 专用 | `sse` | 订阅事件流，记录消息与时序 | 限时长；不无限读 |
+| 流量 | `traffic_search/get/blob` | 回看已访问流量 | 默认只回轻量索引；按需取全文 |
+| 证据 | `evidence_write` | 结构化证据（请求/响应/哈希/时序/角色） | 子 agent 只交消息，orchestrator 落库 |
+| 协作 | `note_fact` / `ask_user` | 写事实 / 反问 / 建议 | `ask_user` 只允许四类问题，批量给 |
+| 输出 | `coverage` / `report` / `cleanup` | 覆盖账本、报告/复测脚本、W 档回滚 | 报告只写已确认；cleanup 按 ID |
+
+> **`judge` 不在这张表里**：它是确定性判定工具，不暴露给子 agent 直接调用；子 agent 只能提交候选，由 orchestrator 交 `judge` 出三态。工具不是越多越好：**P0** 先做 `http_request` / `browser` / `oast` / `diff` / `surface_query` / `evidence_write` / `judge`；**P1** 加 `session` / `script_sandbox` / `payload_search` / `http_repeater`；**P2** 加业务逻辑与 API 专用（`flow_state` / `graphql` / `websocket` / `sse` / `race_burst`）。
+
+**命令执行**：不提供宿主裸 shell/PowerShell；执行外部工具（nuclei/ffuf 等）走精选工具集 + 录制代理 + guard 拦截 + 资源限制。Windows 上优先 WSL/Kali/容器，宿主只跑主程序。
+
+#### 拒答与模型池
+
+- 自测场景在 system prompt 中如实声明“自有资产/授权范围/只证明不利用”，并使用**验证式任务模板**（见 §6.2 F2.11）。
+- `llmpool` 按任务类型路由；拒答自动切换并记录 `agent_run.status=refused`。
+- 拒答时生成“可直接发送的请求 + 预期证据”，由人点发送；模型只做分析。
+- **不接破甲提示词**：输出不可信、产品过不了合规审，且不解决根因（与 §4.2 一致）。
+- 验收指标：3 模型 × 5 种验证式措辞 × 10 个真实 probe，量完成率/拒答率/编造率；未达标时红队档只保留 `safe/standard`（见 §12.8）。
+
+### 15.20 复盘与成长（v1.6 新增）
+
+> 目标：每次测试/挖洞结束，系统能“总结并改变下一次”，而不是写一段没人看的总结。
+> 形态：报告之后异步运行；`retro` 临时任务只读，输出 `retrospective` + 候选 `lesson`；应用由人或回放验证后执行。
+
+#### 三层 scope
+
+| scope | 存什么 | 门槛 | 生命周期 |
+|---|---|---|---|
+| run | 本次覆盖/三态/证据/成本 | 自动 | 跟 run 走 |
+| target | 该站稳定特征（WAF/软 404/鉴权习惯） | 1 次观察可记 | 带 `expires_at`，面变失效 |
+| global | 跨目标可复用规律 | ≥3 次独立运行或人工批准 | 长期，可 retire |
+
+#### 生命周期
+
+```
+candidate → validated → applied → retired
+```
+
+- candidate：有 `evidence_refs`，但只出现 1 次或未校验。
+- validated：≥3 次独立运行，或人工/回放确认。
+- applied：已落成 `rule_gate` / `regression_case` / `proof_update` / `prompt_update` / `model_route` / `surface_heuristic`。
+- retired：过期、被证伪、或指标变差后回滚。
+
+#### 输入与动作
+
+| 输入 | 产出 |
+|---|---|
+| coverage / finding / evidence / arbitration | 本次漏测、误报、证据缺口 |
+| agent_run / llm_record | 拒答率、成本、超时、工具失败 |
+| retest / cleanup_pending | 修复状态、脏数据、回滚失败 |
+| regression/cases.yaml | 新正例/负例 |
+
+动作类型：`rule_gate` / `regression_case` / `proof_update` / `prompt_update` / `model_route` / `surface_heuristic`；每条 `lesson_action` 记 `metric_before/after`。
+
+#### 防学歪
+
+- 无 `evidence_refs` → 只能 candidate，不能改规则。
+- `global` lesson 需 ≥3 次独立运行或人工批准；`target` lesson 带过期。
+- **不自动改证明标准/规则**：只出 `lesson_action` 提案，应用前重跑校准集。
+- lesson 不写真实 PII/Token；用户可 pin/删除；指标下降回滚。
+
+#### 指标
+
+重复误报率、规则 precision/recall、历史漏洞复现率、模型拒答率/编造率、平均确认耗时/成本、lesson 应用率。
+
+### 15.21 对抗式复核（critic，v1.7 新增）
+
+> 目的：主 agent 出结果时，临时起一个只读 `critic` 做对抗式复核；成功挑缺陷，失败给方向。
+> 关键：critic 不全程参与、不碰目标、不改 verdict；输出给用户，用户决定是否转发主 agent。
+
+#### 触发节点
+
+| 节点 | 复核什么 |
+|---|---|
+| judge 出 confirmed 候选 | 证据够不够；有没有公开数据/缓存/WAF/软 404/Token 失效等更简单解释 |
+| judge 出 inconclusive | 探针无效、被拦、还是真判不了；下一步补什么证据 |
+| intent blocked/exhausted | 路线封死还是本次没打通；换编码/方法/入口 |
+| 链最后一跳 | 锚点是否成立；链定级是否高估 |
+| 高危/高价值 finding | 强制触发 |
+
+低价值结果按需触发，控制成本。
+
+#### 输入与独立性
+
+- 只看结果、证据（P1/P2/P3/P6）、基线、覆盖率、证明标准。
+- 不给主 agent 的完整思维链；最多给最终理由。
+- 模型尽量与主 agent 不同；同模型则换 prompt/温度，降低相关性错误。
+
+#### 输出（结构化）
+
+```yaml
+critique:
+  target: "F-0042 / it-0042"
+  verdict_challenge: confirm | downgrade | need_evidence | no_material_objection
+  material_defects: [{claim, evidence_refs, severity_if_wrong}]
+  alternative_explanations: [...]
+  missing_evidence: [...]
+  suggested_next_steps: [...]
+  confidence: low | medium | high
+  what_would_change_my_mind: "..."
+```
+
+允许 `no_material_objection`；没有具体缺陷就明说，不为反驳而反驳。
+
+#### 用户流程
+
+```
+子 agent 返回 → 主 agent 出候选结果
+  → critic 生成 critique
+  → UI 并列展示结果/证据 + 反驳/建议
+  → 用户：接受结果 / 勾选 critique 转发主 agent / 与 critic 讨论 / 要求补证据
+  → 主 agent 收到转发后逐条回应：accept / refute(带证据) / need_evidence
+```
+
+规则：
+
+- `material_defects` 非空且为 downgrade/need_evidence 时，**未解决前不得维持 confirmed**，只能 `inconclusive`。
+- 非材料性担忧进 `watch list`，不阻塞，但记录。
+- 用户未回复：`critical` 阻塞；`low/medium` 超时继续并标 `review_pending`。
+- 用户与 critic 的讨论不自动转发；只有勾选结论进主 agent。
+
+#### 防噪音、防夺权
+
+- 材料性门槛：具体替代解释 / 证据矛盾 / 缺关键对照；泛泛“可能误报”不算。
+- 每 run 调用/成本上限；相同证据哈希缓存。
+- critic 不能改 verdict、不能派 intent、不能写 finding；最终裁决仍是 judge + 用户。
+- 失败结果按 `not_vuln` 原因分类（探针无效/被拦/路线封死/真没问题），给下一步方向。
+
+#### 数据与回流
+
+- `critique` 表记录输出、用户裁决、是否转发、时间。
+- 用户裁决与 `no_material_objection` 都进 §15.20 lesson：反复误报 → 改证明标准；反复漏报 → 加 probe/prompt；critic 噪音高 → 收紧材料性门槛。
+
+### 15.22 自定义子 Agent（v1.8 新增：固定底座 + 自定义 spec）
+
+> 结论：固定 profile 保底，自定义 spec 补目标特有任务；**自定义 agent 不是新常驻角色，而是一次性 spec**。
+
+| 项 | 固定 profile | 自定义 spec |
+|---|---|---|
+| 形态 | 预置 6 种（scout/hunter/verifier/advisor/retro/critic） | orchestrator 起草，临时创建，用完即弃 |
+| 权限 | 固定 | 基于 base profile，只能收窄 |
+| 工具 | 固定 | 请求工具 ∩ base 允许工具 |
+| tier | 固定 | ≤ 当前 run；D 禁止 |
+| prompt | 内置 | `base + custom + hard_constraints`；自定义不能覆盖硬约束 |
+| 输出 | 固定 | 必须声明 `output_schema` |
+| 派生 | 不允许 | 不允许再派生（深度固定 1） |
+
+`agent_spec` 字段见 §8。创建流程：
+
+```text
+orchestrator 发现能力缺口
+  → 起草 spec(base_profile + prompt + tools + output_schema + budget)
+  → 校验：schema / 工具白名单 / 权限不放大 / prompt 不含越权指令
+  → 冒烟：1 个已知正例 + 1 个已知负例
+  → 审批 → active；TTL + 数量上限 + 按 tags 去重
+  → 连续失败/指标差 → retired
+```
+
+**审批默认**：
+
+- selfcheck 的 R/P：冒烟通过后**自动** active；
+- W 或自定义工具：**人工**；
+- bounty：**全部人工**；
+- D：不存在，禁止。
+
+**写回**：worker 通过受控 writeback 工具（append-only，带 `intent_id`）写 fact/asset/finding；orchestrator 负责合并/去重/状态机；最终结果走 `output_schema`。
+
+> ARTEX 的 `ToolResolve` + DB 配置 prompt/工具绑定是底座；我们加的是 spec 治理：权限收窄、审批、冒烟、版本、指标退役。
+
+### 15.23 记忆 Wiki 与检索（v1.8 新增：Markdown + YAML，无向量）
+
+> 真相源是 markdown 文件；DB 只做索引；**不做 RAG/向量**；FTS5/BM25 + tags + 老化足够。
+
+**目录**
+
+```text
+memory/
+  INDEX.md
+  target/<project>/<host>/<slug>.md
+  global/<category>/<slug>.md
+```
+
+**YAML frontmatter**
+
+```yaml
+id: target.shop.anon-dict
+scope: target              # target | global
+target: staging.shop.com
+tags: [anon, public-data, false-positive]
+confidence: high
+source_run: r-2026-1210-a1b2
+evidence_refs: [ev-012, ev-015]
+status: validated          # candidate | validated | canonical | deprecated
+expires_at: 2027-01-10
+updated_at: 2026-12-10
+```
+
+**每次跑完升级自己**
+
+```text
+run → retrospective → lesson candidate
+  → 校验(证据/重复/人工)
+  → 写/更新 wiki 页面
+  → 重建 INDEX.md 与 FTS5
+  → 下一轮把热记忆注入 system
+```
+
+- `target`：一次观察可记，但必须带 `expires_at`，站点面变了失效。
+- `global`：≥3 次独立运行或人工批准才能晋升，防止一个站的怪癖污染所有目标。
+- 不存原始响应/PII/Token；只存蒸馏事实 + `evidence_refs` 指针。
+- 检索：热记忆（scope/约束/该站特征/待决问题）必带；其余 `memory_search`(FTS5/BM25 + tags) → `memory_read(path)`；**不做 embedding**。
+- 老化：recall 注入带 `(point-in-time note, not live state)`。
+- 用户可 pin/删除；指标下降或过期 → `deprecated`。
+
+**压缩直接采用 ARTEX noa**：
+
+- 一次只压**最低 tier**，高层块保持活跃，不混压；
+- **Tier 3 是查找索引，不是知识库**，只留精确值和一句话事实；
+- 归档标签 `<noa-archive block tier range path>`；
+- 60% 时 nudge 提示模型自己压；tool_call/tool_result、reasoning/action 成对保护；
+- finding/intent 等业务对象也压缩。
+
 ---
 
 ## 16. 部署形态：单机版（v0.7 新增）
@@ -1751,3 +2262,7 @@ constraints:
 | v1.2 | — | **身份层数据模型**：§8 新增 `account`（账号池含 profile 标识画像）+ `probe`（探测单元绑多请求对照），`evidence` 加 probe_id/session_role/step_index 三列；表数 14→16（本 PRD 口径 23）。起因：schema 零身份相关，越权判定拿不到对照组数据 |
 | v1.3 | — | **唤醒与通知**：新增 §15.18 唤醒机制（六条件 + 水位线）；新增 §16.8 通知（六渠道 + realtime/digest）；取消 `sidequestion` |
 | v1.4 | — | **设计收口与一致性对齐**：将“8 小时 × 3 天”修正为「5–30 分钟快检 + 1–4 小时可续跑深度探索」；打通 Phase 1（确定性扫盘）+ Phase 2（探索图补漏）主流程；统一 3 角色 + `judge` 工具 + 工作台操舵；统一 Fastify+TS+Python+SQLite 技术栈与 `R/P/W/D` 四档；补齐 Token 健康检查、W 档回滚兜底、`finding_case` 判重，并回流 `docs/internal/` 对仲裁与约束注入的修正 |
+| v1.5 | 2026-12-10 | **自测红队档 + 多 Agent 协作**：§5.10 新增 `intensity`（safe/standard/redteam，URL+scope 可启动）；§15.19 新增临时子 agent 协议（orchestrator 常驻、子 agent 用完即弃、任务包/output_schema、并发预算、工具沙箱、拒答与模型池）；§8 增 `agent_run`/`payload_family`/`agent_message` 三表（26→29）；§12.8 加红队档验收；§10 加模型拒答风险；§9 补浏览器/命令边界 |
+| v1.6 | 2026-12-10 | **复盘与成长**：新增 §15.20（run/target/global 三层 scope、candidate→validated→applied→retired 生命周期、规则/证明标准/prompt/模型路由的应用动作、防学歪）；§8 增 `retrospective`/`lesson`/`lesson_action` 三表（29→32）；§9 加 Phase 4；§12.9 加验收；§10 加“经验学歪/记忆污染”风险；`agent_run.profile` 增加 `retro` |
+| v1.7 | 2026-12-10 | **对抗式复核（critic）**：新增 §15.21（结果节点触发、只读、成功挑缺陷/失败给方向、材料性反驳阻断 confirmed、用户决定是否转发、与 critic 讨论）；§15.19 加 `critic` 角色；§8 增 `critique` 表（32→33）与 `agent_run.profile=critic`；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清 ARTEX 能写/能打穿，限制的是本产品执行环境 |
+| v1.8 | 2026-12-10 | **固定+自定义子 Agent、记忆 Wiki**：新增 §15.22（base profile + agent_spec、工具交集、tier 上限、output_schema、冒烟/审批/TTL）与 §15.23（Markdown+YAML wiki、FTS5/BM25、无 RAG/向量、global 晋升、noa 压缩）；§8 增 `agent_spec`/`memory_doc` 两表（33→35）与 `agent_run.spec_id/spec_version`；§12.11/12.12 加验收；§10 加自定义 agent 越权风险；§9 定技术栈 A（Fastify+TS），清理 requirements 的 FastAPI/uvicorn 残留，补 DeepSeek 接入与第三方复用边界 |

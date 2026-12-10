@@ -1,6 +1,6 @@
 -- ============================================================================
--- preflight schema v1.4 (SQLite / better-sqlite3 唯一真相源)
--- 对齐 PRD.md v1.4 §8 / §5.1(R/P/W/D) / §5.7-§5.9 / §15 / §16.8
+-- preflight schema v1.8 (SQLite / better-sqlite3 唯一真相源)
+-- 对齐 PRD.md v1.8 §8 / §5.1(R/P/W/D) / §5.7-§5.10 / §15 / §16.8
 --
 -- 分层演进原则：
 --   Phase 1（确定性扫盘必建，12 张）:
@@ -10,11 +10,25 @@
 --     exploration_node, exploration_edge, finding_case, finding_case_member,
 --     finding_case_block, finding_relation, chain, arbitration, intervention,
 --     intercept_rule, cleanup_pending, archive, llm_record, notification_channel
+--   v1.5 追加（3 张，26 → 29）:
+--     agent_run, payload_family, agent_message
+--   v1.6 追加（3 张，29 → 32）:
+--     retrospective, lesson, lesson_action
+--   v1.7 追加（1 张，32 → 33）:
+--     critique
+--   v1.8 追加（2 张，33 → 35）:
+--     agent_spec, memory_doc
+--   注：memory_fts（FTS5）由实现层从 memory/**/*.md 重建，不计入 35 张业务表
 --
 -- 约束：
 --   1. decision 与 evidence 是地基，所有结论必须能指回 evidence.id
 --   2. verdict 三态（confirmed | inconclusive | not_vuln），禁止硬判
 --   3. finding.status 采用 9 态，由服务端白名单校验（不加 CHECK 以便演进）
+--   4. v1.5: probe.kind 扩展 flow/race/idem/graphql/ws；run.intensity 为 safe/standard/redteam
+--   5. v1.6: lesson 无 evidence_refs 只能 candidate；global 需 >=3 次或人工批准；target 必须 expires_at
+--   6. v1.7: critique 材料性反驳未解决前不得维持 confirmed；只有用户勾选才 forwarded_to_main
+--   7. v1.8: agent_spec.tools 是 base 子集；tier 不含 D；memory_doc 真相源是 markdown，不做向量
+--   8. v1.8 执行层: probe 加 standard/strategy/tier/budget/plan；evidence 加 purpose/duration/body_path/head；finding 加 probe_id/standard_id
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -85,10 +99,29 @@ CREATE TABLE IF NOT EXISTS action_catalog (
     created_at           TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- v1.5: payload 资产注册表（只存元数据，不存原文；payload 不进入 LLM 上下文）
+CREATE TABLE IF NOT EXISTS payload_family (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    family      TEXT NOT NULL UNIQUE,       -- 如 sqli.error.quote / ssti.arithmetic
+    context     TEXT NOT NULL CHECK (context IN ('query','body','path','header','cookie','json','multipart')),
+    encoding    TEXT NOT NULL DEFAULT 'raw' CHECK (encoding IN ('raw','url','double_url','unicode','html')),
+    signal      TEXT NOT NULL CHECK (signal IN ('error','boolean','timing','oast','echo')),
+    risk_tier   TEXT NOT NULL DEFAULT 'P' CHECK (risk_tier IN ('R','P','W','D')),
+    safe_marker TEXT,                        -- 如算术表达式 / 唯一 token
+    source      TEXT,                        -- PayloadsAllTheThings / 自研 / 其他
+    license     TEXT,
+    enabled     INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    note        TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_payload_family_lookup ON payload_family(enabled, context, signal);
+
 CREATE TABLE IF NOT EXISTS run (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id      INTEGER NOT NULL REFERENCES project(id) ON DELETE CASCADE,
     profile         TEXT NOT NULL DEFAULT 'selfcheck' CHECK (profile IN ('selfcheck','bounty')),
+    intensity       TEXT NOT NULL DEFAULT 'standard' CHECK (intensity IN ('safe','standard','redteam')),
     mode            TEXT NOT NULL DEFAULT 'fast' CHECK (mode IN ('fast','deep')),
     tier            TEXT NOT NULL DEFAULT 'P' CHECK (tier IN ('R','P','W','D')),
     status          TEXT NOT NULL DEFAULT 'pending'
@@ -141,9 +174,17 @@ CREATE TABLE IF NOT EXISTS probe (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id            INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
     check_id          TEXT NOT NULL,
-    kind              TEXT NOT NULL DEFAULT 'idor' CHECK (kind IN ('idor','priv','anon','tamper')),
+    kind              TEXT NOT NULL DEFAULT 'idor'
+                      CHECK (kind IN ('idor','priv','anon','tamper','flow','race','idem','graphql','ws')),
     endpoint          TEXT NOT NULL,
     param             TEXT,
+    standard_id       TEXT,                 -- v1.8: 证明标准 ID
+    standard_version  INTEGER,              -- v1.8: 标准版本
+    strategy          TEXT,                 -- v1.8: 策略名
+    strategy_version  INTEGER,              -- v1.8: 策略版本
+    tier              TEXT NOT NULL DEFAULT 'P' CHECK (tier IN ('R','P','W','D')),
+    budget_json       TEXT NOT NULL DEFAULT '{}', -- v1.8: {max_requests,max_seconds,max_rps}
+    plan_json         TEXT,                 -- v1.8: ProbePlan（steps/budget/stop）
     hypothesis        TEXT,
     expected_evidence TEXT,
     verdict           TEXT NOT NULL DEFAULT 'pending'
@@ -156,23 +197,54 @@ CREATE TABLE IF NOT EXISTS probe (
 CREATE INDEX IF NOT EXISTS idx_probe_run     ON probe(run_id, check_id);
 CREATE INDEX IF NOT EXISTS idx_probe_verdict ON probe(run_id, verdict) WHERE verdict <> 'not_vuln';
 
+-- v1.5: 临时子 agent 的执行账本（每次派发一条；status=refused 用于拒答率）
+CREATE TABLE IF NOT EXISTS agent_run (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id           INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    intent_id        INTEGER,               -- exploration_node(id)，弱引用，允许先派发后落图
+    profile          TEXT NOT NULL CHECK (profile IN ('scout','hunter','verifier','advisor','retro','critic')),
+    model            TEXT NOT NULL,
+    spec_id          INTEGER,                 -- v1.8: 自定义 agent_spec.id；固定 profile 为 NULL
+    spec_version     INTEGER,                 -- v1.8: 自定义 spec 版本
+    status           TEXT NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending','running','done','failed','blocked','refused')),
+    budget_requests  INTEGER NOT NULL DEFAULT 0,
+    used_requests    INTEGER NOT NULL DEFAULT 0,
+    output_schema    TEXT,                   -- JSON: orchestrator 给子 agent 的返回契约
+    result_ref       TEXT,                   -- 结果文件 / agent_message 引用
+    error            TEXT,
+    started_at       TEXT,
+    finished_at      TEXT,
+    created_at       TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_run_run    ON agent_run(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_agent_run_intent ON agent_run(intent_id);
+
 CREATE TABLE IF NOT EXISTS evidence (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id       INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
     probe_id     INTEGER REFERENCES probe(id) ON DELETE SET NULL,
     session_role TEXT,                      -- anonymous | user_a | user_b | admin
     step_index   INTEGER,                   -- 1基线 2正样本 3攻击 4真值
+    purpose      TEXT                       -- v1.8: control/positive/attack/truth/baseline/followup
+                 CHECK (purpose IS NULL OR purpose IN ('control','positive','attack','truth','baseline','followup')),
     position     INTEGER NOT NULL DEFAULT 1, -- 绑定到 finding 时的复现步骤顺序
     url          TEXT NOT NULL,
     host         TEXT NOT NULL,
     final_url    TEXT,
     content_type TEXT,
     status       INTEGER,
+    duration_ms  INTEGER,                   -- v1.8: 请求耗时（时间盲注/统计用）
+    req_head     TEXT,                      -- v1.8: 请求头快照
+    resp_head    TEXT,                      -- v1.8: 响应头快照
     req_raw      TEXT NOT NULL,
     resp_raw     TEXT,
     req_sha256   TEXT NOT NULL,
     resp_sha256  TEXT,
     norm_sha256  TEXT,
+    body_path    TEXT,                      -- v1.8: 完整响应体落盘路径
+    body_bytes   INTEGER,                   -- v1.8: 完整响应体大小
     tool         TEXT NOT NULL,
     tool_version TEXT NOT NULL,
     tool_sha256  TEXT,
@@ -185,7 +257,9 @@ CREATE INDEX IF NOT EXISTS idx_evidence_probe ON evidence(probe_id, step_index);
 CREATE TABLE IF NOT EXISTS finding (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id              INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    probe_id            INTEGER REFERENCES probe(id) ON DELETE SET NULL, -- v1.8: 产出本 finding 的探针
     check_id            INTEGER NOT NULL REFERENCES action_catalog(id),
+    standard_id         TEXT,                 -- v1.8: 证明标准 ID
     endpoint            TEXT NOT NULL,
     param               TEXT,
     verdict             TEXT NOT NULL CHECK (verdict IN ('confirmed','inconclusive','not_vuln')),
@@ -272,6 +346,22 @@ CREATE TABLE IF NOT EXISTS exploration_edge (
     PRIMARY KEY (run_id, src_id, rel, dst_id),
     CHECK (src_id <> dst_id)
 );
+
+-- v1.5: 子 agent 的反问/建议/结果消息；orchestrator 校验后合并进 exploration_node
+CREATE TABLE IF NOT EXISTS agent_message (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    intent_id     INTEGER,
+    author        TEXT NOT NULL,             -- agent_run.id / profile 名
+    kind          TEXT NOT NULL CHECK (kind IN ('question','suggestion','result')),
+    confidence    TEXT CHECK (confidence IS NULL OR confidence IN ('observed','inferred')),
+    payload       TEXT NOT NULL DEFAULT '{}',-- JSON
+    evidence_refs TEXT NOT NULL DEFAULT '[]',-- JSON array of evidence.id
+    consumed      INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0,1)),
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_message_intent ON agent_message(run_id, intent_id, kind);
 
 -- 判重与根因归并（finding_case）
 CREATE TABLE IF NOT EXISTS finding_case (
@@ -418,5 +508,141 @@ CREATE TABLE IF NOT EXISTS notification_channel (
     mode    TEXT NOT NULL DEFAULT 'realtime' CHECK (mode IN ('realtime','digest')),
     filter  TEXT NOT NULL DEFAULT '{}'     -- JSON
 );
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- v1.6：复盘与成长（3 张，29 → 32）
+-- ─────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS retrospective (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    summary       TEXT,
+    coverage_json TEXT NOT NULL DEFAULT '{}', -- 覆盖账本快照
+    metrics_json  TEXT NOT NULL DEFAULT '{}', -- 三态/成本/拒答/证据完整度
+    report_path   TEXT,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_retro_run ON retrospective(run_id);
+
+CREATE TABLE IF NOT EXISTS lesson (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id    INTEGER REFERENCES project(id) ON DELETE CASCADE,
+    source_run_id INTEGER REFERENCES run(id) ON DELETE SET NULL,
+    scope         TEXT NOT NULL CHECK (scope IN ('run','target','global')),
+    target        TEXT,
+    category      TEXT NOT NULL CHECK (category IN ('rule','proof','prompt','model','surface','tool')),
+    title         TEXT NOT NULL,
+    statement     TEXT NOT NULL,
+    evidence_refs TEXT NOT NULL DEFAULT '[]', -- JSON array of evidence.id
+    occurrences   INTEGER NOT NULL DEFAULT 1,
+    confidence    TEXT NOT NULL DEFAULT 'low' CHECK (confidence IN ('low','medium','high')),
+    status        TEXT NOT NULL DEFAULT 'candidate'
+                  CHECK (status IN ('candidate','validated','applied','retired')),
+    expires_at    TEXT,
+    created_by    TEXT,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (scope <> 'target' OR expires_at IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lesson_scope  ON lesson(scope, status);
+CREATE INDEX IF NOT EXISTS idx_lesson_target ON lesson(project_id, target);
+
+CREATE TABLE IF NOT EXISTS lesson_action (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id     INTEGER NOT NULL REFERENCES lesson(id) ON DELETE CASCADE,
+    action_type   TEXT NOT NULL CHECK (action_type IN ('rule_gate','regression_case','proof_update','prompt_update','model_route','surface_heuristic')),
+    target_ref    TEXT,                       -- 规则 ID / 用例 ID / 文档路径
+    status        TEXT NOT NULL DEFAULT 'proposed'
+                  CHECK (status IN ('proposed','approved','done','rejected')),
+    owner         TEXT,
+    applied_at    TEXT,
+    metric_before TEXT,                       -- JSON
+    metric_after  TEXT,                       -- JSON
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_lesson_action_lesson ON lesson_action(lesson_id, status);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- v1.7：对抗式复核（1 张，32 → 33）
+-- ─────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS critique (
+    id                        INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id                    INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    intent_id                 INTEGER,
+    target_ref                TEXT NOT NULL,   -- finding / probe / result 引用
+    author                    TEXT NOT NULL,   -- critic profile / agent_run.id
+    model                     TEXT,
+    verdict_challenge         TEXT NOT NULL
+                              CHECK (verdict_challenge IN ('confirm','downgrade','need_evidence','no_material_objection')),
+    material_defects          TEXT NOT NULL DEFAULT '[]', -- JSON array
+    alternative_explanations  TEXT NOT NULL DEFAULT '[]', -- JSON array
+    missing_evidence          TEXT NOT NULL DEFAULT '[]', -- JSON array
+    suggested_next_steps      TEXT NOT NULL DEFAULT '[]', -- JSON array
+    confidence                TEXT NOT NULL DEFAULT 'low'
+                              CHECK (confidence IN ('low','medium','high')),
+    what_would_change_mind    TEXT,
+    decision                  TEXT NOT NULL DEFAULT 'pending'
+                              CHECK (decision IN ('pending','accepted','rejected','need_evidence','ignored')),
+    forwarded_to_main         INTEGER NOT NULL DEFAULT 0 CHECK (forwarded_to_main IN (0,1)),
+    user_note                 TEXT,
+    created_at                TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at               TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_critique_run    ON critique(run_id, decision);
+CREATE INDEX IF NOT EXISTS idx_critique_target ON critique(target_ref);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- v1.8：自定义 Agent 与记忆 Wiki（2 张，33 → 35）
+-- memory_fts（FTS5）由实现层从 memory/**/*.md 重建，不计入业务表
+-- ─────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS agent_spec (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    version       INTEGER NOT NULL DEFAULT 1,
+    name          TEXT NOT NULL,
+    base_profile  TEXT NOT NULL CHECK (base_profile IN ('scout','hunter','verifier','advisor','retro','critic')),
+    system_prompt TEXT NOT NULL,
+    tools         TEXT NOT NULL DEFAULT '[]',  -- JSON array；必须是 base profile 工具的子集
+    tier          TEXT NOT NULL DEFAULT 'P' CHECK (tier IN ('R','P','W')), -- D 禁止
+    budget        TEXT NOT NULL DEFAULT '{}',  -- JSON: {requests,seconds}
+    output_schema TEXT NOT NULL DEFAULT '{}',  -- JSON schema
+    status        TEXT NOT NULL DEFAULT 'draft'
+                  CHECK (status IN ('draft','validated','active','retired')),
+    created_by    TEXT,
+    approved_by   TEXT,
+    expires_at    TEXT,
+    metrics_json  TEXT NOT NULL DEFAULT '{}',
+    created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (name, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_spec_status ON agent_spec(status, base_profile);
+
+CREATE TABLE IF NOT EXISTS memory_doc (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    path          TEXT NOT NULL UNIQUE,        -- memory/**.md，真相源
+    scope         TEXT NOT NULL CHECK (scope IN ('target','global')),
+    project_id    INTEGER REFERENCES project(id) ON DELETE CASCADE,
+    target        TEXT,
+    title         TEXT NOT NULL,
+    summary       TEXT NOT NULL,
+    tags          TEXT NOT NULL DEFAULT '[]',  -- JSON array
+    body_sha256   TEXT NOT NULL,
+    source_run_id INTEGER REFERENCES run(id) ON DELETE SET NULL,
+    confidence    TEXT NOT NULL DEFAULT 'low'
+                  CHECK (confidence IN ('low','medium','high')),
+    status        TEXT NOT NULL DEFAULT 'candidate'
+                  CHECK (status IN ('candidate','validated','canonical','deprecated')),
+    expires_at    TEXT,
+    updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    CHECK (scope <> 'target' OR expires_at IS NOT NULL)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_doc_scope  ON memory_doc(scope, status);
+CREATE INDEX IF NOT EXISTS idx_memory_doc_target ON memory_doc(project_id, target);
 
 COMMIT;

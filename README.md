@@ -4,31 +4,33 @@
 
 **Sh​ip with evidence, not guesses.**
 
-上线前自测与漏洞挖掘平台 · 每条结论可复现 · 单机 docker 一行启动
+自测 + 红队 + 复盘成长 · 每条结论可复现 · 只证明不利用
 
-![status](https://img.shields.io/badge/status-design%20complete-blue?style=flat-square)
+![status](https://img.shields.io/badge/status-design%20v1.8-blue?style=flat-square)
+![core](https://img.shields.io/badge/core-Python%20demo-success?style=flat-square)
 ![stack](https://img.shields.io/badge/stack-TypeScript%20%2B%20Python-3178c6?style=flat-square)
-![deploy](https://img.shields.io/badge/deploy-docker%20compose-2496ed?style=flat-square)
-![port](https://img.shields.io/badge/listen-127.0.0.1%3A5090-success?style=flat-square)
+![deploy](https://img.shields.io/badge/deploy-docker%20compose%20(planned)-2496ed?style=flat-square)
 
 </div>
 
 ---
 
 ```bash
-docker compose -f deploy/docker-compose.yml up -d
-open http://127.0.0.1:5090
+pip install -r deploy/requirements.txt
+python -m core.run --url https://example.com
 ```
 
-<div align="center"><sub>第一步启动服务，第二步打开页面，第三步按引导填目标。</sub></div>
+<div align="center"><sub>当前可用的是 Python core（采集 + 规则 + 判定 + 报告）；Web / Docker 为规划中。</sub></div>
 
 ---
 
 ## 目录
 
 - [为什么](#为什么)
+- [当前状态](#当前状态)
 - [快速开始](#快速开始)
 - [工作方式](#工作方式)
+- [复盘与成长](#复盘与成长)
 - [配置](#配置)
 - [命令](#命令)
 - [规则](#规则)
@@ -59,49 +61,57 @@ open http://127.0.0.1:5090
 
 ---
 
+## 当前状态
+
+| 部分 | 状态 |
+|---|---|
+| 设计 | PRD **v1.8** + `schema.sql` **35 表** + `docs/证明标准-v1.md` v1.1-draft |
+| Python core | **可运行**：采集 / 基线 / 规则 / 证据 / 报告 / 断点续跑 |
+| 规则库 | 25 条 YAML；**9 条可执行**，16 条草案（无 `judge.strategy`，默认跳过） |
+| Payload 资产 | 10 族（P0 6 / P1 4）；`payloads/families.yaml` 已设计，`curated/` 未抽取 |
+| API / Web / Docker | 规划中，尚未实现 |
+| 自测红队 / 多 Agent / 复盘成长 / 对抗式复核 / 自定义 Agent / 记忆 Wiki | 已设计，未实现 |
+| 技术栈（已定） | Node 20 + Fastify + TS + better-sqlite3 + Python 3.11 |
+| 前端 | 现有设计 Vue 3；若复用 DeepSeek Web UI，按其仓库/许可证与框架调整 |
+| 仓库实际 | 仅 Python `core/`；无 `packages/`；`requirements` 已移除 FastAPI/uvicorn 残留 |
+| Docker 构建 | 待补 `packages/api|web`，当前仍会失败 |
+
+> 技术栈走 **A（TS）**；下一步补 `packages/`。DeepSeek 接入用 OpenAI 兼容协议，`web_search` 仅在 Anthropic 兼容端点可用。
+
+---
+
 ## 快速开始
 
-### 一、Docker（推荐）
+### 一、验证 core（当前可用）
 
 ```bash
-cp deploy/.env.example .env            # 可选：LLM Key、OAST 域名
-docker compose -f deploy/docker-compose.yml up -d
-```
-
-打开 <http://127.0.0.1:5090> → 引导页填项目、目标、账号 → 开始。
-
-> **只跑只读与探测类检查**（不启用浏览器采集）：
-> ```bash
-> docker compose -f deploy/docker-compose.yml up -d app
-> ```
-
-### 二、本地开发
-
-```bash
-# Python 侧（采集 + 判定）
 python -m venv .venv && source .venv/bin/activate
 pip install -r deploy/requirements.txt
-playwright install chromium
 
-# Node 侧（API + UI）
-corepack enable
-pnpm install
-pnpm --filter api dev
-pnpm --filter web dev
+# 跑默认规则
+python -m core.run --url https://example.com
+
+# 只跑指定规则
+python -m core.run --url https://example.com --rules hdr.missing.hsts,exposure.git
+
+# JSONL 事件流
+python -m core.run --url https://example.com --jsonl | jq -c 'select(.type=="finding")'
 ```
 
-### 三、只验证判定逻辑
-
-不启动服务，直接跑一个任务：
+### 二、跑 demo
 
 ```bash
-python -m core.run --task examples/task.json
+python demo/preflight.py --url https://example.com
 ```
 
-输出是 JSONL 事件流，可管道给 `jq`：
+### 三、Docker / Web（规划中）
+
+设计已完成，代码未实现；当前不要按下面的命令启动：
 
 ```bash
-python -m core.run --task examples/task.json | jq -c 'select(.type=="finding")'
+cp deploy/.env.example .env
+docker compose -f deploy/docker-compose.yml up -d
+# 规划端口: http://127.0.0.1:5090
 ```
 
 ---
@@ -110,20 +120,28 @@ python -m core.run --task examples/task.json | jq -c 'select(.type=="finding")'
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  web  ·  Vue 3 + TS                    四个页面               │
+│  web  ·  Vue 3 + TS (规划中)           四个页面               │
 │  配置  /  任务  /  报告  /  仲裁队列                          │
 └───────────────────────────┬──────────────────────────────────┘
                             │ REST
 ┌───────────────────────────▼──────────────────────────────────┐
-│  api  ·  Fastify + TS                  管状态                │
+│  api  ·  Fastify + TS (规划中)         管状态                │
 │  任务队列  ·  run 状态机  ·  SQLite  ·  报告渲染  ·  DTO      │
 └───────────────────────────┬──────────────────────────────────┘
                             │ spawn + JSONL
 ┌───────────────────────────▼──────────────────────────────────┐
-│  core  ·  Python                       管计算                │
+│  core  ·  Python (当前可用)            管计算                │
 │  采集  →  规则检查  →  四层判定  →  事件流                     │
 └──────────────────────────────────────────────────────────────┘
 ```
+
+**v1.6 / v1.7 / v1.8 新增（已设计，未实现）：**
+
+- 自测强度：`safe / standard / redteam`；redteam 只给 URL + scope 也能启动。
+- 多 Agent：固定 profile + orchestrator 起草的 `agent_spec`；临时、用完即弃，权限只收窄。
+- 复盘成长：run → lesson → action → 指标回看（见下节）。
+- 对抗式复核：结果节点临时 `critic`，只读；成功挑缺陷、失败给方向；用户决定是否转发主 agent。
+- 记忆 Wiki：Markdown + YAML frontmatter + FTS5/BM25，**无 RAG/向量**；target/global 分层，global 需晋升。
 
 **四层判定，逐层收敛：**
 
@@ -136,6 +154,23 @@ python -m core.run --task examples/task.json | jq -c 'select(.type=="finding")'
 
 ---
 
+## 复盘与成长
+
+每次 run 结束（或每轮挖洞后）自动进入复盘：
+
+```text
+运行复盘 → 候选 lesson → 校验 → 应用 → 指标回看
+```
+
+- 三层 scope：`run`（本次）、`target`（这个站的稳定特征，会过期）、`global`（跨目标规律，≥3 次或人工批准）。
+- lesson 生命周期：`candidate → validated → applied → retired`。
+- 应用动作：规则门禁、回归用例、证明标准、prompt、模型路由、建面启发式。
+- 防学歪：无 `evidence_refs` 只能 candidate；不自动改规则；应用前重跑校准集，指标下降回滚。
+
+详见 [PRD §15.20](PRD.md)。
+
+---
+
 ## 配置
 
 单个文件描述本次测试的全部输入。
@@ -144,6 +179,7 @@ python -m core.run --task examples/task.json | jq -c 'select(.type=="finding")'
 project: shop
 env: staging
 profile: selfcheck          # selfcheck | bounty
+intensity: standard         # safe | standard | redteam
 
 scope:
   allow_hosts: [staging.shop.com]
@@ -172,60 +208,64 @@ accounts:
 | `scope.deny_paths` | 额外禁写清单，优先级高于允许 |
 | `accounts[].profile` | 身份标识特征，用于判断"读到的是不是别人的数据" |
 | `profile` | `selfcheck` 追覆盖与门禁；`bounty` 追可提交性 |
+| `intensity` | `safe` 生产只读；`standard` 带账号；`redteam` 只给 URL + scope 也能启动 |
 | `authorization` | 赏金模式必填，无凭证拒绝启动 |
 
 ---
 
 ## 命令
 
+当前可用（Python core）：
+
 ```bash
-preflight run      --config config/target.yaml [--profile bounty]
-preflight retest   --finding F-0042
-preflight regress  --cases regression/cases.yaml
-preflight review   --queue                    # 人工仲裁队列
+python -m core.run --url https://example.com
+python -m core.run --url https://example.com --rules <id1,id2>
+python -m core.run --url https://example.com --auth-path /api/admin
+python -m core.run --resume runs/<run_id>
 ```
 
-产物写入 `runs/<run_id>/`：
+规划中：`preflight run / retest / regress / review`（见 PRD §6 / §12）。
+
+产物写入 `runs/<run_id>/`（当前实际）：
 
 ```
 runs/<run_id>/
 ├── state.json        执行状态，支持断点续跑
-├── surface.json      接口与参数清单
-├── findings.json     结论（含证据引用）
-├── report.md         可读报告
 ├── evidence/         原始请求与响应
-└── archives/         上下文压缩归档
+├── report.md         可读报告
+└── report.html       离线 HTML 报告
 ```
+
+`surface.json` / `findings.json` / `archives/` 为规划中。
 
 ---
 
 ## 规则
 
-一条规则描述一类检查，YAML 存放于 `rules/`。
+一条规则描述一类检查，YAML 存放于 `rules/`。当前 25 条：**9 条有 `judge.strategy` 可执行**，16 条草案会被 loader 跳过。
 
 ```yaml
-id: idor.param.ownership
-name: 多参数归属校验不全
+id: authz.anonymous.access
+name: 敏感接口允许匿名未授权访问
 category: authz
-tier: P                  # R 只读 | P 探测 | C 变更确认
-evidence_level: E1       # E1 回显 | E2 带外 | E3 时间 | E4 指纹
-severity_base: medium
+tier: P                  # R 只读 | P 探测 | W 可清理写 | D 破坏性
+evidence_level: E1
+severity_base: critical
 
-precondition:
-  - 接口同时接收 ≥2 个身份相关参数
-
-execute:
-  steps:
-    - 保持身份参数为本人，仅替换资源参数
+request:
+  method: GET
+  paths: [/api/admin, /rest/admin/application-configuration]
 
 judge:
-  confirmed: resp.status == 200 AND 响应含他人归属字段
-  not_vuln: resp.status in (401, 403, 404)
-  inconclusive: true     # 强制出口
+  strategy: anonymous_json_api
+  params: { large_threshold: 4096 }
+  confirmed: 'status == 200 且 body 为非空 JSON 业务对象'
+  not_vuln: '401/403、跳登录页、404/基线模板或返回 HTML'
+  inconclusive: true
 
 constraints:
-  max_replacements: 3
-  no_write: true
+  - max_requests: 5
+  - no_write: true
 ```
 
 三条硬规则：
@@ -235,12 +275,9 @@ constraints:
 | `judge` 必须有 `inconclusive` | 判不了的不硬判，是压误报的唯一办法 |
 | `note` 必须写常见误报情形 | 这是规则真正值钱的部分 |
 | `constraints` 不可为空 | 声明它能做什么、不能做什么 |
+| **`judge.strategy` 必须已注册** | 否则 loader 跳过；可执行规则要在 `core/judge.py` 有对应策略 |
 
-新增规则后用回归集验证：
-
-```bash
-preflight regress --cases regression/cases.yaml --rules <新规则ID>
-```
+新增/修改规则后，先用 `regression/cases.yaml` 人工回放；`preflight regress` 规划中。
 
 ---
 
@@ -249,9 +286,11 @@ preflight regress --cases regression/cases.yaml --rules <新规则ID>
 | 机制 | 说明 |
 |---|---|
 | **目标白名单** | 未在 `scope` 中的主机拒绝访问，deny 恒优先 |
-| **三档约束** | 只读 / 探测 / 变更确认；写操作需审批令牌 + 快照 |
-| **授权凭证** | 赏金模式无授权编号拒绝启动 |
-| **默认不暴露** | 仅监听 `127.0.0.1:5090` |
+| **四档约束** | R 只读 / P 探测 / W 可清理写（需回滚）/ D 破坏性（需审批） |
+| **强度档** | `safe` 生产只读；`standard` 带账号；`redteam` 模型驱动深挖 |
+| **授权凭证** | 赏金模式无授权编号拒绝启动；R/P 在 scope 内免审 |
+| **子 agent 隔离** | 临时子 agent 按 profile 限权；advisor/retro 无网络；不派生 |
+| **默认不暴露** | 规划仅监听 `127.0.0.1:5090`；当前 core 无服务端口 |
 | **无内置认证** | 单机部署，边界在网络层 |
 
 远程访问用 SSH 隧道，不要暴露端口：
@@ -265,18 +304,21 @@ ssh -L 5090:127.0.0.1:5090 user@your-server
 ## 项目结构
 
 ```
-packages/
+packages/    (规划中，尚未实现)
   shared/    DTO 类型（前端后端共用）
   api/       Fastify：队列 / 状态 / 数据库 / 报告
   web/       Vue 3：四个页面
-core/        Python：采集 / 规则 / 判定（可独立运行）
-rules/       检测规则 + 门禁规则
+core/        Python：采集 / 规则 / 判定 / 报告（当前可用）
+rules/       检测规则（25 条：9 可执行 + 16 草案）
 engine/      判定层可执行脚本
 prompts/     语义分级契约
 regression/  回归案例
 config/      配置模板
-deploy/      容器编排
-docs/        规格与用户文档
+deploy/      容器编排（规划中）
+docs/        规格与用户文档（含证明标准）
+payloads/    精选 payload 元数据 + curated 原文（待抽取）
+reference/   ARTEX 源码 + PayloadsAllTheThings
+runs/        运行产物
 ```
 
 ---
@@ -285,13 +327,22 @@ docs/        规格与用户文档
 
 | 文档 | 内容 |
 |---|---|
-| **[Demo 200 行](docs/demo-200行.md)** | **先看这个**：一天跑通一条规则的最小实现清单 |
-| **[Demo 之后](docs/demo之后.md)** | 批量跑 20 个真实目标，三个分支决策，接 UI 的判断标准 |
-| [产品规格](docs/PRD.md) | 模式、档位、判定管线、数据模型、部署 |
+| **[产品规格 PRD](PRD.md)** | **先看这个**：定位、模式、四档、强度、判定管线、32 表、多 Agent、复盘成长 |
+| **[证明标准 v1](docs/证明标准-v1.md)** | 认证/授权 + 注入；每类 confirm / deny / 对照 / 反例 |
+| **[判定引擎规格](docs/判定引擎规格.md)** | 15 条标准 → 策略 → 证据 → 三态；ARTEX 取舍表 |
+| **[P0 探针规格](docs/P0探针规格.md)** | 7 条 P0 的 control/attack/truth、阈值、验收 |
+| **[探针编译器与证据包契约](docs/探针编译器与证据包契约.md)** | ProbePlan / EvidencePack / 策略接口 / 证据落盘 |
+| **[API / DTO 与任务状态机](docs/API-DTO与任务状态机.md)** | Fastify 路由 / DTO / JSONL-SSE / run-probe 状态机 |
+| **[Web 页面与交互规格](docs/Web页面与交互规格.md)** | 配置 / 任务 / 报告 / 仲裁 / 成长五个页面 |
+| **[执行沙箱与工具网关](docs/执行沙箱与工具网关规格.md)** | L1/L2/L3 隔离、SSRF、命令白名单、证据落盘 |
+| **[P0 实施计划](docs/P0实施计划.md)** | 7 条标准 / 22 API / 三页面 / sandbox 的里程碑与验收 |
+| **[Payload 资产](payloads/README.md)** | 10 个安全 family 的元数据；原文不进 LLM 上下文 |
+| **[Demo 200 行](docs/demo-200行.md)** | 一天跑通一条规则的最小实现清单 |
+| **[Demo 之后](docs/demo之后.md)** | 批量跑真实目标、接 UI 的判断标准 |
 | [实现检查清单](docs/实现检查清单.md) | 分阶段路径与验收断言 |
-| [部署方案](docs/部署方案.md) | 单机部署、备份、故障排查 |
-| [规则编写](rules/README.md) | 规则格式与三条硬规则 |
+| [部署方案](docs/部署方案.md) | 单机部署、备份、故障排查（规划中） |
 | [回归集模板](docs/回归集模板.md) | 回归案例采集与录入 |
+| [内部研究](docs/internal/README.md) | ARTEX 提取资料（不是权威规格） |
 
 ---
 
