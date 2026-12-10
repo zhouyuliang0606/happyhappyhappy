@@ -1,6 +1,6 @@
 -- ============================================================================
--- preflight schema v1.8 (SQLite / better-sqlite3 唯一真相源)
--- 对齐 PRD.md v1.8 §8 / §5.1(R/P/W/D) / §5.7-§5.10 / §15 / §16.8
+-- preflight schema v1.9 (SQLite / better-sqlite3 唯一真相源)
+-- 对齐 PRD.md v1.9 §8 / §5.1(R/P/W/D) / §5.7-§5.10 / §15 / §16.8
 --
 -- 分层演进原则：
 --   Phase 1（确定性扫盘必建，12 张）:
@@ -18,7 +18,10 @@
 --     critique
 --   v1.8 追加（2 张，33 → 35）:
 --     agent_spec, memory_doc
---   注：memory_fts（FTS5）由实现层从 memory/**/*.md 重建，不计入 35 张业务表
+--   v1.9 追加（8 张，35 → 43）:
+--     capability_check, agent_slot, evidence_claim, residual_unknown,
+--     asset_segment, asset_fact, skill_catalog, agent_spec_audit
+--   注：memory_fts（FTS5）由实现层从 memory/**/*.md 重建，不计入 43 张业务表
 --
 -- 约束：
 --   1. decision 与 evidence 是地基，所有结论必须能指回 evidence.id
@@ -29,6 +32,7 @@
 --   6. v1.7: critique 材料性反驳未解决前不得维持 confirmed；只有用户勾选才 forwarded_to_main
 --   7. v1.8: agent_spec.tools 是 base 子集；tier 不含 D；memory_doc 真相源是 markdown，不做向量
 --   8. v1.8 执行层: probe 加 standard/strategy/tier/budget/plan；evidence 加 purpose/duration/body_path/head；finding 加 probe_id/standard_id
+--   9. v1.9: 只有 observed 能进 finding；claimed 必须验证；missing capability 阻断 redteam；agent_spec_audit=fail 不得 active
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -63,6 +67,16 @@ CREATE TABLE IF NOT EXISTS asset (
     window_end      TEXT,
     max_rps         REAL NOT NULL DEFAULT 5.0,
     note            TEXT,
+    -- v1.9 资产图谱补列（purge asset 口径收敛）
+    segment_cidr    TEXT REFERENCES asset_segment(cidr) ON DELETE SET NULL,
+    state           TEXT NOT NULL DEFAULT 'unknown'
+                    CHECK (state IN ('unknown','alive','dead','filtered')),
+    scope           TEXT CHECK (scope IS NULL OR scope IN ('external','internal')),
+    priority        TEXT,
+    potential       TEXT,
+    assess_reason   TEXT,
+    discovered_at   TEXT,
+    last_seen       TEXT,
     created_at      TEXT NOT NULL DEFAULT (datetime('now')),
     CHECK (window_end IS NULL OR window_start IS NULL OR window_end > window_start)
 );
@@ -353,8 +367,8 @@ CREATE TABLE IF NOT EXISTS agent_message (
     run_id        INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
     intent_id     INTEGER,
     author        TEXT NOT NULL,             -- agent_run.id / profile 名
-    kind          TEXT NOT NULL CHECK (kind IN ('question','suggestion','result')),
-    confidence    TEXT CHECK (confidence IS NULL OR confidence IN ('observed','inferred')),
+    kind          TEXT NOT NULL CHECK (kind IN ('question','suggestion','result','claim','verification','hook')),
+    confidence    TEXT CHECK (confidence IS NULL OR confidence IN ('claimed','observed','derived','inferred')),
     payload       TEXT NOT NULL DEFAULT '{}',-- JSON
     evidence_refs TEXT NOT NULL DEFAULT '[]',-- JSON array of evidence.id
     consumed      INTEGER NOT NULL DEFAULT 0 CHECK (consumed IN (0,1)),
@@ -539,6 +553,11 @@ CREATE TABLE IF NOT EXISTS lesson (
     confidence    TEXT NOT NULL DEFAULT 'low' CHECK (confidence IN ('low','medium','high')),
     status        TEXT NOT NULL DEFAULT 'candidate'
                   CHECK (status IN ('candidate','validated','applied','retired')),
+    -- v1.9 ECC instinct：衰减 / 最近命中 / 晋升 / 聚类成 skill
+    decay_score   REAL NOT NULL DEFAULT 1.0 CHECK (decay_score >= 0.0 AND decay_score <= 1.0),
+    last_seen_at  TEXT,
+    promoted_at   TEXT,
+    evolved_skill_id TEXT,
     expires_at    TEXT,
     created_by    TEXT,
     created_at    TEXT NOT NULL DEFAULT (datetime('now')),
@@ -551,7 +570,7 @@ CREATE INDEX IF NOT EXISTS idx_lesson_target ON lesson(project_id, target);
 CREATE TABLE IF NOT EXISTS lesson_action (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     lesson_id     INTEGER NOT NULL REFERENCES lesson(id) ON DELETE CASCADE,
-    action_type   TEXT NOT NULL CHECK (action_type IN ('rule_gate','regression_case','proof_update','prompt_update','model_route','surface_heuristic')),
+    action_type   TEXT NOT NULL CHECK (action_type IN ('rule_gate','regression_case','proof_update','prompt_update','model_route','surface_heuristic','instinct_promote','skill_evolve')),
     target_ref    TEXT,                       -- 规则 ID / 用例 ID / 文档路径
     status        TEXT NOT NULL DEFAULT 'proposed'
                   CHECK (status IN ('proposed','approved','done','rejected')),
@@ -644,5 +663,158 @@ CREATE TABLE IF NOT EXISTS memory_doc (
 
 CREATE INDEX IF NOT EXISTS idx_memory_doc_scope  ON memory_doc(scope, status);
 CREATE INDEX IF NOT EXISTS idx_memory_doc_target ON memory_doc(project_id, target);
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- v1.9：ECC/purge 工程机制（8 张，35 → 43）
+-- ─────────────────────────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS capability_check (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    check_key    TEXT NOT NULL,               -- skill:xxx / env:FOFA_KEY / bin:nuclei / infra:oast
+    category     TEXT NOT NULL
+                 CHECK (category IN ('skill','env','binary','credential','infra','model','browser','network')),
+    status       TEXT NOT NULL
+                 CHECK (status IN ('ok','missing','degraded','skipped')),
+    detail       TEXT NOT NULL DEFAULT '{}',  -- JSON: expected/actual/hint/limitations
+    evidence_ref TEXT,
+    checked_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (run_id, check_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_capability_run ON capability_check(run_id, status);
+
+CREATE TABLE IF NOT EXISTS agent_slot (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    slot_no       INTEGER NOT NULL,
+    agent_run_id  INTEGER REFERENCES agent_run(id) ON DELETE SET NULL,
+    state         TEXT NOT NULL DEFAULT 'free'
+                  CHECK (state IN ('free','leased','released','expired')),
+    lease_until   TEXT,
+    acquired_at   TEXT,
+    released_at   TEXT,
+    note          TEXT,
+    UNIQUE (run_id, slot_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_agent_slot_run ON agent_slot(run_id, state);
+
+CREATE TABLE IF NOT EXISTS evidence_claim (
+    id                       INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id                   INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    agent_run_id             INTEGER REFERENCES agent_run(id) ON DELETE SET NULL,
+    operation                TEXT NOT NULL,
+    parameters               TEXT NOT NULL DEFAULT '{}',  -- JSON
+    result                   TEXT NOT NULL DEFAULT '{}',  -- JSON
+    confidence               TEXT NOT NULL DEFAULT 'claimed'
+                             CHECK (confidence IN ('claimed','observed','derived','inferred')),
+    authority                TEXT NOT NULL DEFAULT 'subagent-report'
+                             CHECK (authority IN ('tool-output','database-record','screenshot','request-replay','subagent-report','operator-input')),
+    ev_hash                  TEXT NOT NULL,              -- sha256(canonical semantic)
+    status                   TEXT NOT NULL DEFAULT 'unverified'
+                             CHECK (status IN ('unverified','verified','rejected','superseded')),
+    verified_by_evidence_id  INTEGER REFERENCES evidence(id) ON DELETE SET NULL,
+    limitations              TEXT NOT NULL DEFAULT '[]', -- JSON array
+    supporting_claim_ids     TEXT NOT NULL DEFAULT '[]', -- JSON array
+    raw_ref                  TEXT,
+    created_at               TEXT NOT NULL DEFAULT (datetime('now')),
+    verified_at              TEXT,
+    UNIQUE (run_id, ev_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_claim_run_status ON evidence_claim(run_id, status);
+CREATE INDEX IF NOT EXISTS idx_claim_agent      ON evidence_claim(agent_run_id);
+
+CREATE TABLE IF NOT EXISTS residual_unknown (
+    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id                 INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+    question               TEXT NOT NULL,
+    status                 TEXT NOT NULL DEFAULT 'open'
+                           CHECK (status IN ('open','investigating','blocked','contradicted','resolved','withdrawn')),
+    severity               TEXT NOT NULL DEFAULT 'medium'
+                           CHECK (severity IN ('low','medium','high','critical')),
+    domain                 TEXT NOT NULL DEFAULT 'general',
+    supporting_claim_ids   TEXT NOT NULL DEFAULT '[]',  -- JSON array
+    contradicting_claim_ids TEXT NOT NULL DEFAULT '[]', -- JSON array
+    recommended_probe      TEXT,
+    resolution             TEXT,
+    created_by             TEXT,
+    created_at             TEXT NOT NULL DEFAULT (datetime('now')),
+    resolved_at            TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_unknown_run ON residual_unknown(run_id, status, severity);
+
+CREATE TABLE IF NOT EXISTS asset_segment (
+    cidr        TEXT PRIMARY KEY,
+    ip_start    TEXT,
+    ip_end      TEXT,
+    org         TEXT,
+    asn         TEXT,
+    country     TEXT,
+    city        TEXT,
+    source      TEXT,
+    first_seen  TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_segment_org ON asset_segment(org);
+CREATE INDEX IF NOT EXISTS idx_segment_asn ON asset_segment(asn);
+
+CREATE TABLE IF NOT EXISTS asset_fact (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    asset_id    INTEGER NOT NULL REFERENCES asset(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL
+                CHECK (kind IN ('dns','port','service','fingerprint','header','tech','observation','endpoint')),
+    key         TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    confidence  REAL NOT NULL DEFAULT 1.0 CHECK (confidence >= 0.0 AND confidence <= 1.0),
+    provenance  TEXT NOT NULL
+                CHECK (provenance IN ('passive','active','manual','imported','agent')),
+    tool        TEXT,
+    evidence_id INTEGER REFERENCES evidence(id) ON DELETE SET NULL,
+    raw_ref     TEXT,
+    first_seen  TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen   TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (asset_id, kind, key, value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_asset_fact_asset ON asset_fact(asset_id, kind, key);
+CREATE INDEX IF NOT EXISTS idx_asset_fact_ev    ON asset_fact(evidence_id);
+
+CREATE TABLE IF NOT EXISTS skill_catalog (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    skill_id        TEXT NOT NULL,
+    version         TEXT NOT NULL DEFAULT '1',
+    path            TEXT NOT NULL,
+    sha256          TEXT NOT NULL,
+    scope           TEXT NOT NULL DEFAULT 'builtin'
+                    CHECK (scope IN ('builtin','user','project','plugin')),
+    stage_allowlist TEXT NOT NULL DEFAULT '[]',  -- JSON array
+    status          TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active','disabled','retired')),
+    usage_count     INTEGER NOT NULL DEFAULT 0,
+    last_used_at    TEXT,
+    retired_reason  TEXT,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (skill_id, version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_status ON skill_catalog(status, scope);
+
+CREATE TABLE IF NOT EXISTS agent_spec_audit (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    spec_id       INTEGER NOT NULL REFERENCES agent_spec(id) ON DELETE CASCADE,
+    spec_version  INTEGER NOT NULL,
+    status        TEXT NOT NULL CHECK (status IN ('pass','warn','fail')),
+    findings      TEXT NOT NULL DEFAULT '[]',  -- JSON array
+    report_path   TEXT,
+    audited_by    TEXT,
+    audited_at    TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (spec_id, spec_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_spec_audit_status ON agent_spec_audit(spec_id, status);
 
 COMMIT;

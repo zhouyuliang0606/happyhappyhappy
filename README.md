@@ -6,7 +6,7 @@
 
 自测 + 红队 + 复盘成长 · 每条结论可复现 · 只证明不利用
 
-![status](https://img.shields.io/badge/status-design%20v1.8-blue?style=flat-square)
+![status](https://img.shields.io/badge/status-design%20v1.9-blue?style=flat-square)
 ![core](https://img.shields.io/badge/core-Python%20demo-success?style=flat-square)
 ![stack](https://img.shields.io/badge/stack-TypeScript%20%2B%20Python-3178c6?style=flat-square)
 ![deploy](https://img.shields.io/badge/deploy-docker%20compose%20(planned)-2496ed?style=flat-square)
@@ -65,12 +65,13 @@ python -m core.run --url https://example.com
 
 | 部分 | 状态 |
 |---|---|
-| 设计 | PRD **v1.8** + `schema.sql` **35 表** + `docs/证明标准-v1.md` v1.1-draft |
+| 设计 | PRD **v1.9** + `schema.sql` **43 表** + `docs/证明标准-v1.md` v1.1-draft |
 | Python core | **可运行**：采集 / 基线 / 规则 / 证据 / 报告 / 断点续跑 |
 | 规则库 | 25 条 YAML；**9 条可执行**，16 条草案（无 `judge.strategy`，默认跳过） |
-| Payload 资产 | 10 族（P0 6 / P1 4）；`payloads/families.yaml` 已设计，`curated/` 未抽取 |
+| Payload 资产 | 10 族（P0 6 / P1 4）；P0 6 族 40 条已抽取到 `curated/`，P1 4 族仅元数据 |
 | API / Web / Docker | 规划中，尚未实现 |
 | 自测红队 / 多 Agent / 复盘成长 / 对抗式复核 / 自定义 Agent / 记忆 Wiki | 已设计，未实现 |
+| ECC/purge 工程机制（v1.9） | 已设计：能力预检、agent slot、claimed→observed、residual_unknown、资产图谱、skill 库存、AgentShield 式审计 |
 | 技术栈（已定） | Node 20 + Fastify + TS + better-sqlite3 + Python 3.11 |
 | 前端 | 现有设计 Vue 3；若复用 DeepSeek Web UI，按其仓库/许可证与框架调整 |
 | 仓库实际 | 仅 Python `core/`；无 `packages/`；`requirements` 已移除 FastAPI/uvicorn 残留 |
@@ -135,13 +136,15 @@ docker compose -f deploy/docker-compose.yml up -d
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**v1.6 / v1.7 / v1.8 新增（已设计，未实现）：**
+**v1.6 / v1.7 / v1.8 / v1.9 新增（已设计，未实现）：**
 
 - 自测强度：`safe / standard / redteam`；redteam 只给 URL + scope 也能启动。
 - 多 Agent：固定 profile + orchestrator 起草的 `agent_spec`；临时、用完即弃，权限只收窄。
 - 复盘成长：run → lesson → action → 指标回看（见下节）。
 - 对抗式复核：结果节点临时 `critic`，只读；成功挑缺陷、失败给方向；用户决定是否转发主 agent。
 - 记忆 Wiki：Markdown + YAML frontmatter + FTS5/BM25，**无 RAG/向量**；target/global 分层，global 需晋升。
+- ECC/purge 机制：能力预检、并发槽、`claimed→observed` 证据升级、`residual_unknown`、资产图谱、skill 库存与退役、AgentShield 式 spec 审计（见 PRD §15.24）。
+- 明确不抄：宿主补丁/破甲/webshell/隧道/横向/25 条演练计分。
 
 **四层判定，逐层收敛：**
 
@@ -327,7 +330,7 @@ runs/        运行产物
 
 | 文档 | 内容 |
 |---|---|
-| **[产品规格 PRD](PRD.md)** | **先看这个**：定位、模式、四档、强度、判定管线、32 表、多 Agent、复盘成长 |
+| **[产品规格 PRD](PRD.md)** | **先看这个**：定位、模式、四档、强度、判定管线、43 表、多 Agent、复盘成长 |
 | **[证明标准 v1](docs/证明标准-v1.md)** | 认证/授权 + 注入；每类 confirm / deny / 对照 / 反例 |
 | **[判定引擎规格](docs/判定引擎规格.md)** | 15 条标准 → 策略 → 证据 → 三态；ARTEX 取舍表 |
 | **[P0 探针规格](docs/P0探针规格.md)** | 7 条 P0 的 control/attack/truth、阈值、验收 |

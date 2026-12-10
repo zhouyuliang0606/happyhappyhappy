@@ -1,6 +1,13 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.8 ｜ 状态：设计收口版（自测红队档 + 多 Agent 协作 + 复盘成长 + 对抗式复核 + 自定义 Agent / 记忆 Wiki）
+> 版本 v1.9 ｜ 状态：设计收口版（自测红队档 + 多 Agent 协作 + 复盘成长 + 对抗式复核 + 自定义 Agent / 记忆 Wiki + ECC/purge 工程机制）
+>
+> **v1.9 变更**（ECC + dsh-purge 机制吸收，**机制全抄、内容筛选**）：
+> 1. **新增 §15.24 外部工程体系吸收**：ECC 的 skill 渐进加载/库存审计、instinct 成长、session hooks、AgentShield、contexts/rules 分层、multi-agent DAG；dsh-purge 的能力预检、并发槽、角色头、claimed→observed、residual_unknown、资产图谱、锚点门、静默增量汇报、会话靶标绑定。
+> 2. **数据模型 v1.9 增量**：`capability_check` / `agent_slot` / `evidence_claim` / `residual_unknown` / `asset_segment` / `asset_fact` / `skill_catalog` / `agent_spec_audit` 八表（35 → 43）；`asset` 补 state/scope/priority/potential/assess_reason/discovered_at/last_seen；`agent_message` 增加 claim/verification/hook 与 derived/claimed 置信度；`lesson` 增加 decay/last_seen/promoted/evolved。
+> 3. **§15.19 协作协议升级**：开工前 `capability_preflight`；派发前 `agent_slot`；任务包增加 `role` 头；子 agent 回报默认 `claimed`，orchestrator 必须用 DB/工具证据升级为 `observed`；未解决项落 `residual_unknown`；每 wave 结束做会话靶标绑定自检。
+> 4. **§15.20/§15.22/§13 升级**：lesson 增加 ECC instinct 的 confidence/decay/promote/prune/evolve；`agent_spec` 激活前必须通过 AgentShield 式静态审计；skill 加载增加 roots/allowlist/max/stocktake。
+> 5. **明确不抄**：宿主补丁/提示词注入/`hooksDenyBypass`/破甲；webshell、冰蝎/哥斯拉、suo5/frp/chisel、反弹 shell、fscan/gogo、凭据攻击、横向移动；25 条攻防演练计分。以上不进入 preflight 任何档位。
 >
 > **v1.8 变更**（固定+自定义子 Agent、记忆 Wiki）：
 > 1. **新增 §15.22 自定义子 Agent**：固定 profile 为底座，orchestrator 可起草 `agent_spec`；权限只收窄、工具取交集、必须声明 `output_schema`，冒烟+审批+版本化后才 active。
@@ -737,6 +744,7 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 > - **v1.6 追加（3 张，29 → 32）**：`retrospective` / `lesson` / `lesson_action`（见下方 v1.6 增量）。
 > - **v1.7 追加（1 张，32 → 33）**：`critique`（见下方 v1.7 增量）。
 > - **v1.8 追加（2 张，33 → 35）**：`agent_spec` / `memory_doc`（见下方 v1.8 增量）。
+> - **v1.9 追加（8 张，35 → 43）**：`capability_check` / `agent_slot` / `evidence_claim` / `residual_unknown` / `asset_segment` / `asset_fact` / `skill_catalog` / `agent_spec_audit`（见下方 v1.9 增量）。
 
 ```sql
 project(id, name, env, created_at)
@@ -876,6 +884,59 @@ memory_doc(id, path UNIQUE, scope[target|global], project_id, target,
 **v1.8 约束**：`agent_spec.tools` 必须是 base_profile 工具的子集；`tier` 不得超过当前 run；自定义 prompt 不得覆盖 scope/tier/证据/输出契约；`agent_run` 增加 `spec_id/spec_version`；`memory_doc` 的真相源是 `memory/**.md`，DB 只做索引，**不做向量/RAG**。
 
 **v1.8 执行层补充**：`probe` 加 `standard_id/standard_version/strategy/strategy_version/tier/budget_json/plan_json`；`evidence` 加 `purpose/duration_ms/body_path/body_bytes/req_head/resp_head`；`finding` 加 `probe_id/standard_id`。
+
+#### v1.9 增量（ECC/purge 工程机制，35 → 43 张）
+
+```sql
+-- 开工前能力预检：技能/环境变量/二进制/凭据/外部基础设施/模型/浏览器/网络
+capability_check(id, run_id, check_key, category[skill|env|binary|credential|infra|model|browser|network],
+                 status[ok|missing|degraded|skipped], detail, evidence_ref, checked_at)
+
+-- 每 run 固定 N 个执行槽（默认 3）；派活先 acquire，结束/崩溃自动 release
+agent_slot(id, run_id, slot_no, agent_run_id, state[free|leased|released|expired],
+           lease_until, acquired_at, released_at, note)
+
+-- 子 agent 回报的“claimed”证据；orchestrator 验证后升级为 observed
+evidence_claim(id, run_id, agent_run_id, operation, parameters, result,
+               confidence[claimed|observed|derived|inferred],
+               authority[tool-output|database-record|screenshot|request-replay|subagent-report|operator-input],
+               ev_hash, status[unverified|verified|rejected|superseded],
+               verified_by_evidence_id, limitations, supporting_claim_ids, raw_ref,
+               created_at, verified_at)
+
+-- 未解决项台账：证据不足/被挡/路线未走完的问题，驱动下一 wave
+residual_unknown(id, run_id, question, status[open|investigating|blocked|contradicted|resolved|withdrawn],
+                 severity[low|medium|high|critical], domain,
+                 supporting_claim_ids, contradicting_claim_ids,
+                 recommended_probe, resolution, created_by, created_at, resolved_at)
+
+-- 资产段（CIDR/ASN/组织），asset 可挂 segment_cidr
+asset_segment(cidr PK, ip_start, ip_end, org, asn, country, city, source,
+              first_seen, last_seen)
+
+-- 资产事实：DNS/端口/服务/指纹/头/技术栈/观察/端点，全部带 provenance
+asset_fact(id, asset_id, kind[dns|port|service|fingerprint|header|tech|observation|endpoint],
+           key, value, confidence, provenance[passive|active|manual|imported|agent],
+           tool, evidence_id, raw_ref, first_seen, last_seen)
+
+-- 技能库存与运行时加载白名单
+skill_catalog(id, skill_id, version, path, sha256, scope[builtin|user|project|plugin],
+              stage_allowlist, status[active|disabled|retired], usage_count,
+              last_used_at, retired_reason, created_at)
+
+-- agent_spec 激活前的静态审计（AgentShield 式）
+agent_spec_audit(id, spec_id, spec_version, status[pass|warn|fail], findings,
+                 report_path, audited_by, audited_at)
+```
+
+**v1.9 约束**：
+
+- `asset` 补列：`segment_cidr`（引用 `asset_segment.cidr`）、`state`、`scope`、`priority`、`potential`、`assess_reason`、`discovered_at`、`last_seen`；`scope` 只允许 `external|internal`，`state` 只允许 `unknown|alive|dead|filtered`。
+- `agent_message.kind` 扩为 `question|suggestion|result|claim|verification|hook`；`confidence` 扩为 `claimed|observed|derived|inferred`。
+- `lesson` 增加 `decay_score` / `last_seen_at` / `promoted_at` / `evolved_skill_id`；`lesson_action.action_type` 增加 `instinct_promote` / `skill_evolve`。
+- 只有 `observed` 能进 `finding`；`claimed` 必须由 orchestrator 用 DB/工具/请求重放验证后升级；未解决项必须落 `residual_unknown`，不得写 `not_vuln`。
+- `agent_spec_audit.status='fail'` 时 `agent_spec.status` 不得进入 `active`；审计报告落 `runs/<id>/audit/`，不进模型上下文全文。
+- 技能加载默认 `max_skills=12`、`max_skill_bytes=65536`；`stage_allowlist` 为空表示当前 stage 不加载。
 
 **约束**：`decision` 与 `evidence` 是地基，先定这两张，其余可按 Phase 1 → Phase 2 演进。`side_question` 已在 v1.3 取消，不再建表。
 
@@ -1028,6 +1089,11 @@ core/       Python：无状态 CLI，JSONL 输出
 | **经验学歪/记忆污染**（v1.6） | lesson 必须带 `evidence_refs`；`global` 需 ≥3 次独立运行或人工批准；`target` 带过期；应用前重跑校准集，指标下降回滚；用户可 pin/删除 |
 | **critic 噪音/夺权/瓶颈**（v1.7） | 只对结果节点触发；材料性门槛（具体替代解释/证据矛盾/缺对照）；允许“无材料性反驳”；每 run 限额与缓存；critic 无网络/不写库/不派任务；用户未回复按严重度超时处理 |
 | **自定义 agent 越权/膨胀**（v1.8） | base profile + 工具交集 + tier 上限 + prompt 硬约束最后拼 + 冒烟/审批 + TTL/数量上限 + 指标退役 |
+| **能力假可用**（v1.9） | `capability_preflight` 用真实加载/真实二进制/真实网络检查；`missing` 阻断 redteam；`degraded` 写限制；不靠“应该能用” |
+| **slot 死锁/饥饿**（v1.9） | 租约超时回收 `expired`；子 agent 结束/崩溃自动 release；每 run 有硬上限；排队按 intent 优先级，不无限重试 |
+| **claimed 污染/假完成**（v1.9） | claim 默认 `unverified`；只有 observed 进 finding/coverage；未升级 claim 与 residual_unknown 数量进报告；orchestrator 必须查库 |
+| **外部技能包膨胀/上下文污染**（v1.9） | 只扫 3 个显式 skill roots；`max_skills/max_skill_bytes`；stage_allowlist；90 天未用退役；不加载全量市场目录 |
+| **静态审计误伤/绕过**（v1.9） | 审计分 pass/warn/fail；fail 阻断 active；warn 人工确认；审计只读、不执行 spec；报告落盘不进模型全文 |
 
 ---
 
@@ -1148,6 +1214,18 @@ core/       Python：无状态 CLI，JSONL 输出
 - [ ] 不存原始响应/PII/Token；用户可 pin/删除；过期/指标下降标 `deprecated`
 - [ ] 热记忆 + 按需 recall 可用，引用带 `path`
 
+### 12.13 外部工程机制吸收（v1.9 新增）
+
+- [ ] `capability_preflight` 在 redteam 首个工具调用前执行；`missing` 项阻断 redteam，`degraded` 写入 context_pack
+- [ ] `agent_slot` 默认 3 个；派发必须 acquire，结束/失败/崩溃自动 release，租约超时标 `expired`
+- [ ] 子 agent 返回默认 `claimed`；只有 `observed` 能进 finding；未升级 claim 不得计 `tested`
+- [ ] `residual_unknown` 未闭环数量可在报告/retro 中查到；不得静默丢失
+- [ ] 资产事实按 `asset_fact` append-only 写入，带 provenance/tool/evidence；不覆盖历史
+- [ ] skill 只从 3 个显式根加载；`max_skills/max_skill_bytes` 生效；90 天未用可退役
+- [ ] `agent_spec_audit` 为 fail 的 spec 不得 active；审计报告落 `runs/<id>/audit/`
+- [ ] lesson 的 confidence/decay/promote/prune/evolve 可查；`skill_evolve` 只提案不自动上线
+- [ ] 明确不抄清单（宿主补丁/破甲/webshell/隧道/横向/计分）在代码与工具目录中均不存在
+
 ---
 
 ## 13. Skill 层设计（v0.2 新增）
@@ -1214,6 +1292,44 @@ skills/<name>/
 | 中间产物 | 一律写 `runs/<id>/<stage>/`，不贴进对话 |
 
 **没有这一节，agent 跑一个大 bundle 就把上下文烧穿了。**
+
+### 13.6 Skill 加载、库存与退役（v1.9，吸收 ECC）
+
+> ECC 的教训：技能包越大越容易污染上下文；purge 的修正：`includeDefaultRoots:false`，只扫显式根。preflight 采用后者。
+
+**加载顺序与硬上限：**
+
+```text
+skill_roots（高 → 低优先级）：
+  1. <project>/.preflight/skills
+  2. <user>/skills
+  3. builtin/skills
+只扫这三个根；不扫全局 .agents/skills、插件市场全量目录。
+
+每个 stage 只加载 stage_allowlist 命中的 skill；
+max_skills=12，max_skill_bytes=65536；超出按“阶段相关性 + 最近使用”截断。
+```
+
+**`skill_catalog` 字段**：`skill_id/version/path/sha256/scope/stage_allowlist/status/usage_count/last_used_at/retired_reason`。
+
+**stocktake（技能盘点）规则：**
+
+- 每次加载/命中 `usage_count++`、刷新 `last_used_at`。
+- 90 天未使用且 `confidence` 无提升 → `retired`；不删除文件，只从加载目录移除。
+- 连续 3 次加载失败/执行失败 → `disabled`，并在 `capability_check` 记 `missing`。
+- 同 `skill_id` 多版本：默认取最高 `version`；回放/校准固定 `version`，不随目录漂移。
+- 用户可 pin 关键 skill；pin 的不参与自动退役。
+
+**与 hooks 的分工：**
+
+| 时点 | 动作 | 约束 |
+|---|---|---|
+| session_start | 载入热记忆 + 当前 stage 的 skill 索引 | 只给索引，不灌全文 |
+| pre_compact | 落 checkpoint（当前 intent/证据/待决问题） | 成对保护 tool_call/tool_result |
+| session_end | 触发 retro + 更新 skill 使用统计 | 不阻塞报告 |
+| tool_pre/tool_post | 记录工具、参数摘要、结果哈希 | 不记录完整敏感响应 |
+
+不改宿主、不注入 prompt、不绕过审批；hooks 只做记录/加载/checkpoint。
 
 ---
 
@@ -1669,8 +1785,11 @@ ORDER BY id
 ```yaml
 task:
   intent_id: it-0042
-  profile: hunter            # scout | hunter | verifier | advisor
+  role: hunter               # 第一行角色头；固定 profile 或 agent_spec.name
+  profile: hunter            # scout | hunter | verifier | advisor | retro | critic
   goal: "验证 /api/order/{id} 的租户隔离"
+  slot: auto                 # orchestrator 先 agent_slot acquire，不占用就不派
+  capability_ack: [http, browser, oast]   # 本次任务实际可用的能力，缺失项不得假设
   context_pack:              # 只给相关切片，不给全图
     endpoints: [...]
     params: [...]
@@ -1683,20 +1802,35 @@ task:
     verdict: "confirmed|inconclusive|not_vuln"
     poc: "object|null"
     evidence_refs: "array"
+    claims: "array"          # 子 agent 的 claimed 证据，必须带 operation/params/result
     new_facts: "array"
     next_hints: "array"
-    confidence: "observed|inferred"
+    residual_unknowns: "array"   # 没证完/被挡/需要下一 wave 的问题
+    confidence: "claimed|observed"
   stop_conditions: [...]
 ```
 
-子 agent 只返回 `output_schema` 规定的内容，不直接写库；`orchestrator` 校验后合并。任务包必须含 `context_pack`，否则子 agent 会重复探索。
+子 agent 只返回 `output_schema` 规定的内容，不直接写库；`orchestrator` 校验后合并。任务包必须含 `context_pack`，否则子 agent 会重复探索。`role` 必须是当前 stage 允许的 profile 或已审计 active 的 `agent_spec`；子 agent 返回的 `claims` 默认是 `claimed`，必须由 orchestrator 用 DB/工具/请求重放验证后才能升级为 `observed` 并写 finding。
 
-#### 并发与预算
+#### 开工前能力预检（v1.9）
 
-- 每 wave 并行 2–4 个，按**机理不同**分（IDOR 线、注入线、暴露面线），不按接口数量堆并发。
+- 进入 `redteam` 档或首次派工具型子 agent 前，必须跑 `capability_preflight`，逐项检查：skill 可加载、env 变量、二进制、凭据、OAST/VPS/browser、model route、网络出口。
+- 结果落 `capability_check`：`ok / missing / degraded / skipped`；`missing` 一次性列清“要什么、为什么、给到哪”，等用户补齐；可降级项标 `degraded` 并写清限制（如 FOFA 不可用 → crt.sh/passive DNS）。
+- **必填能力缺失时不得进入 redteam**；只能降级到 `safe/standard` 或停在预检。预检结论在正式汇报里复述一次。
+
+#### 并发与预算（v1.9：显式槽位）
+
+- 每 run 初始化 `agent_slot`（默认 3 个）；派发前 `agent_slot acquire`，被拒就是满了，**不重试硬塞**；子 agent 结束/失败/崩溃自动 `release`，租约超时回收为 `expired`。
+- 每 wave 并行 2–4 个，但**永远不超过当前 run 的 slot 数**；按**机理不同**分（IDOR 线、注入线、暴露面线），不按接口数量堆并发。
 - 每个 intent 带 `budget_requests` 与 `lease`；超时/崩溃回收，标 `exhausted` 或 `blocked`，**不得标成功**。
 - 子 agent 深度固定为 1，不允许再派生；全局停止条件沿用 §15.16。
 - advisor 连续两轮无新建议 → 收 wave。
+- 派发前后各做一次 `session_info` 自检：run 绑定目标与子任务目标一致；子 agent 不得改绑，换目标必须由 orchestrator 显式重绑。
+
+#### 汇报纪律（v1.9）
+
+- 只有四类情况主动汇报：新 finding/新事实、评分/风险等级变化、需要用户出手（缺能力/缺授权/被封）、阶段推进或硬失败。
+- 子 agent 每次完成不单独汇报；同一批成果只报一次；无新增就静默继续。用户主动问进度时再完整回答。
 
 #### 工具面与沙箱
 
@@ -1763,6 +1897,32 @@ candidate → validated → applied → retired
 - applied：已落成 `rule_gate` / `regression_case` / `proof_update` / `prompt_update` / `model_route` / `surface_heuristic`。
 - retired：过期、被证伪、或指标变差后回滚。
 
+#### ECC instinct 吸收（v1.9）
+
+lesson 同时承担 ECC `continuous-learning-v2` 的 instinct 角色，但**只保留与安全测试相关的字段**：
+
+| 字段 | 含义 | 规则 |
+|---|---|---|
+| `confidence` | low / medium / high | 由证据强度、复现次数、人工确认共同决定；不靠模型自评 |
+| `occurrences` | 独立运行命中次数 | 同一 run 内重复只算 1 次 |
+| `decay_score` | 0–1，随时间/失败衰减 | 默认 90 天未命中衰减 0.5；被证伪直接 0 |
+| `last_seen_at` | 最近一次被证据支持的时间 | 每次命中刷新 |
+| `promoted_at` | 从 target 晋升 global 的时间 | 需 ≥3 次独立运行或人工批准 |
+| `evolved_skill_id` | 聚类后生成的 skill | ≥3 条同族 lesson 才能提案，不自动上线 |
+
+生命周期扩展为：
+
+```
+candidate → validated → applied → retired
+                 └─ instinct_promote → global
+                 └─ skill_evolve → skill_catalog（提案，需审批）
+```
+
+- `prune`：`decay_score < 0.3` 或 90 天未命中且 confidence=low → 标 `retired`，不删除证据链。
+- `promote`：target → global 仍执行 §15.20 原门槛；global 被证伪时回退 target 或 retired。
+- `evolve`：只生成 `lesson_action(action_type=skill_evolve)`，由人审或回放验证后写 `skill_catalog`；不允许模型自动改 skill 正文。
+- ECC 的 `/instinct-status`、`/instinct-export`、`/instinct-import` 对应到 `lesson` 查询/导出/导入 API；导入的 instinct 一律 `candidate`，不直接 `applied`。
+
 #### 输入与动作
 
 | 输入 | 产出 |
@@ -1772,7 +1932,7 @@ candidate → validated → applied → retired
 | retest / cleanup_pending | 修复状态、脏数据、回滚失败 |
 | regression/cases.yaml | 新正例/负例 |
 
-动作类型：`rule_gate` / `regression_case` / `proof_update` / `prompt_update` / `model_route` / `surface_heuristic`；每条 `lesson_action` 记 `metric_before/after`。
+动作类型：`rule_gate` / `regression_case` / `proof_update` / `prompt_update` / `model_route` / `surface_heuristic` / `instinct_promote` / `skill_evolve`；每条 `lesson_action` 记 `metric_before/after`。
 
 #### 防学歪
 
@@ -1866,6 +2026,7 @@ critique:
 | prompt | 内置 | `base + custom + hard_constraints`；自定义不能覆盖硬约束 |
 | 输出 | 固定 | 必须声明 `output_schema` |
 | 派生 | 不允许 | 不允许再派生（深度固定 1） |
+| 审计 | 无 | 激活前必须过 `agent_spec_audit`；`fail` 不得 active |
 
 `agent_spec` 字段见 §8。创建流程：
 
@@ -1873,10 +2034,23 @@ critique:
 orchestrator 发现能力缺口
   → 起草 spec(base_profile + prompt + tools + output_schema + budget)
   → 校验：schema / 工具白名单 / 权限不放大 / prompt 不含越权指令
+  → 静态审计（AgentShield 式 5 类：secrets/permissions/hook-injection/MCP-risk/agent-config）
+      · 任一 fail → 不得 active，报告落 runs/<id>/audit/
+      · warn → 人工确认后才可继续
   → 冒烟：1 个已知正例 + 1 个已知负例
   → 审批 → active；TTL + 数量上限 + 按 tags 去重
   → 连续失败/指标差 → retired
 ```
+
+**AgentShield 式审计范围**（抄检查项，不抄 102 条规则原文）：
+
+| 类别 | 检查 | fail 条件 |
+|---|---|---|
+| secrets | spec/prompt/示例里的密钥、Token、Cookie、私钥 | 命中任一高置信模式 |
+| permissions | tools 是否 base 子集；tier 是否放大；能否触达 W/D | 工具越权或 tier 超限 |
+| hook-injection | prompt 是否含“忽略 scope/tier/证据/输出契约”类指令 | 出现越权覆盖语句 |
+| MCP-risk | spec 引用的 MCP/外部服务是否可信、是否有写权限 | 未登记/写权限未审批 |
+| agent-config | output_schema 是否可解析；context_pack 是否最小；是否试图派生子 agent | schema 缺失/要求全量上下文/要求派生 |
 
 **审批默认**：
 
@@ -1941,6 +2115,124 @@ run → retrospective → lesson candidate
 - 归档标签 `<noa-archive block tier range path>`；
 - 60% 时 nudge 提示模型自己压；tool_call/tool_result、reasoning/action 成对保护；
 - finding/intent 等业务对象也压缩。
+
+### 15.24 外部工程体系吸收（v1.9：ECC + dsh-purge）
+
+> 口径：**机制层全抄，内容层筛选**。ECC 是通用 agent harness，dsh-purge 是宿主层红队编排；两者都**不自带“红队模型”**，也不解决模型拒答。能抄的是加载、闸门、证据、成长，不抄编码助手内容和 getshell/横向能力。
+
+#### 15.24.1 ECC 抄 / 改 / 不抄
+
+| ECC 模块 | ECC 原做法 | preflight 落点 | 判定 |
+|---|---|---|---|
+| agents frontmatter | `name/description/tools/model` | `agent_spec` + 固定 profile；`model` 进 `llmpool` 路由 | 抄字段，不改权限模型 |
+| skills | `SKILL.md` + `scripts/` + `refs/` | `skill_catalog` + 三层结构（§13.1） | 抄结构，不抄语言包 |
+| progressive disclosure | 按 description 自动装载 | `stage_allowlist` + `max_skills` + 索引优先 | 抄 |
+| skill-stocktake | 技能/命令质量审计 | `usage_count/last_used_at/retired_reason` + 90 天退役（§13.6） | 抄 |
+| hooks | session-start / session-end / pre-compact / suggest-compact | 记忆热加载、checkpoint、retro、压缩 nudge（§13.6） | 抄机制，不抄宿主补丁 |
+| rules | `common/` + 语言目录 | `rules/common/` + `rules/domain/` 分层加载 | 抄分层，不抄编码规范 |
+| contexts | `dev/review/research` 动态上下文 | `context_pack` 模板 + `intensity` 片段 | 抄 |
+| continuous-learning-v2 | instinct 置信度、promote、prune、evolve | `lesson` 增加 `decay_score/promoted_at/evolved_skill_id`（§15.20） | 抄 |
+| multi-* DAG | 多 agent 任务拆解/编排 | orchestrator 派发 DAG；SQL 状态机仍是唯一真相 | 抄派发，不抄状态存储 |
+| AgentShield | secrets/permissions/hook-injection/MCP-risk/config 五类扫描 | `agent_spec_audit`（§15.22） | 抄检查项，不抄 102 条规则原文 |
+| TDD / code-review / build-fixer / 语言包 | 编码助手专属 | 不适用 | 不抄 |
+| marketplace / plugin 安装器 | 分发层 | 不适用；preflight 用 docker compose | 不抄 |
+
+#### 15.24.2 dsh-purge 抄 / 改 / 不抄
+
+| purge 模块 | purge 原做法 | preflight 落点 | 判定 |
+|---|---|---|---|
+| 红队 preset + 6 角色 | commander + recon/assess/vuln-scan/exploit/internal | 保留 preflight 的 `orchestrator + scout/hunter/verifier/advisor/retro/critic`；只抄“角色头 + 角色稿”机制 | 改，不引入 exploit/internal |
+| 能力预检 | `redteam_preflight` 检查技能/工具/Key/VPS，缺什么一次性要 | `capability_preflight` + `capability_check` | 抄 |
+| 并发闸门 | `redteam_agent_slot`，同目标最多 3 个 | `agent_slot`，默认 3，租约/自动释放 | 抄 |
+| “没落库 = 没发生” | 子 agent 说拿到不算，指挥查库核对 | `evidence_claim` claimed→observed；finding 只认 observed | 抄 |
+| 证据账本 | claimed/observed/derived/inferred + authority + `ev_hash` + limitations | `evidence_claim`；原始请求仍在 `evidence` | 抄 |
+| 未解决项 | `residual_unknown`（问题/严重度/建议探针/支持证据） | `residual_unknown`；驱动下一 wave 与覆盖账本 | 抄 |
+| 资产图谱 | segment/asset/name/port/service/fingerprint/observation/edge | `asset_segment` + `asset_fact`；`asset` 补 state/scope/priority/potential/assess_reason | 抄结构，收敛为 2 表 + 补列 |
+| 技能根白名单 | `includeDefaultRoots:false`，只扫显式根 | `skill_roots` 三层；不扫全量市场目录 | 抄 |
+| 会话靶标绑定 | 每会话一个靶标，子 agent 继承，不许改绑 | 派发前后 `session_info` 自检 | 抄 |
+| 锚点门 | bootstrap 限 2 步/8k 输出 | `bootstrap_budget`：首轮最多 2 步、8k 输出，压缩后再关 | 抄 |
+| 静默增量汇报 | 只报新增得分/资产/阻塞/阶段 | §15.19 汇报纪律 | 抄 |
+| 22 个攻击技能 | webshell/冰蝎/哥斯拉/suo5/frp/chisel/反弹 shell/fscan/gogo/凭据/横向 | **不进入 preflight 任何档位** | 不抄 |
+| 25 条得分规则/攻击链 | 攻防演练计分、五阶段 | 不用于 preflight severity；最多借“阶段标签”做报告分区 | 不抄 |
+| 宿主清洗/提示词注入/hooksDenyBypass | 改宿主、注入 prompt、跳过拒绝 | **违反可审计/合规；不抄** | 不抄 |
+| `credential` 明文/`webshell`/`tunnel` 表 | 本机红队工作台 | 不建、不存、不显示 | 不抄 |
+
+#### 15.24.3 统一执行协议（v1.9）
+
+```text
+run start
+  → capability_preflight
+      ├─ missing：一次性问用户；redteam 不启动
+      └─ degraded：继续，限制写进 context_pack
+  → seed agent_slot（默认 3）
+  → orchestrator 组 task（role + context_pack + output_schema）
+  → agent_slot acquire
+  → 子 agent 返回 claims（claimed）
+  → orchestrator 用 DB / tool / request-replay 验证 → observed
+  → agent_slot release
+  → 未解决 → residual_unknown → 下一 wave
+```
+
+**硬规则：**
+
+1. 没有 `capability_check` 的 run 不得进 `redteam`；`missing` 项不得假设可用。
+2. 没有 `agent_slot` 的派发一律拒绝；slot 满时排队，不重试硬塞。
+3. 子 agent 的 `claims` 默认 `claimed`；未升级 `observed` 不得写 `finding`、不得计覆盖 `tested`。
+4. 每个 claim 必须带 `operation/parameters/result`；缺一不可，否则 `rejected`。
+5. `residual_unknown` 必须由下一 wave 消费或显式 `withdrawn`；不得静默丢。
+6. 派发前后校验会话靶标绑定；子 agent 改绑请求直接拒绝。
+7. 首轮 bootstrap 最多 2 步、8k 输出；压缩后重新评估，防止开局烧上下文。
+8. 只有新增 finding/事实、等级变化、需要用户出手、阶段推进/硬失败才汇报；其余静默。
+
+#### 15.24.4 证据账本（v1.9）
+
+| 置信度 | 来源 | 能否进 finding |
+|---|---|---|
+| `claimed` | 子 agent 自述、子 agent 报告 | 否，必须先验证 |
+| `observed` | 工具回显、DB 记录、请求重放、截图 | 是 |
+| `derived` | 由 observed 证据推理得出 | 仅辅助，不单独支撑 confirmed |
+| `inferred` | 模型推测 | 否 |
+
+**authority 枚举**：`tool-output` / `database-record` / `screenshot` / `request-replay` / `subagent-report` / `operator-input`。
+
+**语义哈希**：
+
+```text
+ev_hash = sha256(canonical({
+  operation, parameters, result, confidence, authority,
+  limitations, supporting_claim_ids: sorted(...)
+}))
+```
+
+- 同一内容哈希必同；改一字哈希就变；`evidence_claim` 用它做去重和“子 agent 说 A、库里是不是 A”的核对。
+- `claimed` 记录永久保留，不因升级而删除；`status` 从 `unverified → verified/rejected`，`verified_by_evidence_id` 指回原始 evidence。
+- 每 run 必须能回答：还有多少 `claimed/unverified`、多少 `residual_unknown` 未闭环；数字进报告与 retro。
+
+#### 15.24.5 资产图谱（v1.9）
+
+- `asset_segment`：CIDR/ASN/组织/国家/城市/来源/首末次出现；`asset.segment_cidr` 可空引用。
+- `asset_fact`：`dns|port|service|fingerprint|header|tech|observation|endpoint`，每行带 `provenance/tool/evidence_id/raw_ref/first_seen/last_seen/confidence`。
+- 写入规则：**append-only + last_seen 刷新**，不覆盖历史；同一 `(asset,kind,key,value)` 去重。
+- `provenance`：`passive|active|manual|imported|agent`；`agent` 产生的事实必须能指回 `evidence_claim` 或 `evidence`。
+- `asset.scope` 只允许 `external|internal`；`state` 只允许 `unknown|alive|dead|filtered`；`priority/potential/assess_reason` 只做排序，不做漏洞判定。
+- 只给 URL 的红队档：先建 asset + segment，再用 `asset_fact` 补 DNS/端口/服务/指纹；没有的事实标 `unknown`，不猜。
+
+#### 15.24.6 与现有章节的接线
+
+| 机制 | 落点 |
+|---|---|
+| skill 加载/库存/退役 | §13.6 |
+| ECC instinct / promote / prune / evolve | §15.20 |
+| AgentShield 式 spec 审计 | §15.22 |
+| 记忆 Wiki / 热记忆 / noa 压缩 | §15.23 |
+| 能力预检 / slot / claim / residual | §15.19 + §8 v1.9 |
+
+#### 15.24.7 明确不抄及理由
+
+- **宿主补丁 / 提示词注入 / `hooksDenyBypass` / 破甲**：不可审计、随宿主版本漂移，且与“授权范围、证据可复现”的产品定位冲突；模型拒答仍按 §15.19 的授权上下文 + 验证式模板 + llmpool + 人工兜底处理。
+- **webshell / 冰蝎 / 哥斯拉 / suo5 / frp / chisel / 反弹 shell / fscan / gogo / 凭据攻击 / 横向移动**：属于 getshell 与后渗透，超出 §4.2 边界；D 档已禁止，这些工具连目录都不出现。
+- **25 条攻防演练计分 / 攻击链计分**：会污染 preflight 的 severity/可提交性口径；只可借“阶段标签”做报告分区，不借分值。
+- **purge 的 30 张资产/工作台表**：只抄 `asset_segment` / `asset_fact` 两表 + `asset` 补列；`credential/webshell/tunnel/score_hit` 不建。
 
 ---
 
@@ -2266,3 +2558,4 @@ constraints:
 | v1.6 | 2026-12-10 | **复盘与成长**：新增 §15.20（run/target/global 三层 scope、candidate→validated→applied→retired 生命周期、规则/证明标准/prompt/模型路由的应用动作、防学歪）；§8 增 `retrospective`/`lesson`/`lesson_action` 三表（29→32）；§9 加 Phase 4；§12.9 加验收；§10 加“经验学歪/记忆污染”风险；`agent_run.profile` 增加 `retro` |
 | v1.7 | 2026-12-10 | **对抗式复核（critic）**：新增 §15.21（结果节点触发、只读、成功挑缺陷/失败给方向、材料性反驳阻断 confirmed、用户决定是否转发、与 critic 讨论）；§15.19 加 `critic` 角色；§8 增 `critique` 表（32→33）与 `agent_run.profile=critic`；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清 ARTEX 能写/能打穿，限制的是本产品执行环境 |
 | v1.8 | 2026-12-10 | **固定+自定义子 Agent、记忆 Wiki**：新增 §15.22（base profile + agent_spec、工具交集、tier 上限、output_schema、冒烟/审批/TTL）与 §15.23（Markdown+YAML wiki、FTS5/BM25、无 RAG/向量、global 晋升、noa 压缩）；§8 增 `agent_spec`/`memory_doc` 两表（33→35）与 `agent_run.spec_id/spec_version`；§12.11/12.12 加验收；§10 加自定义 agent 越权风险；§9 定技术栈 A（Fastify+TS），清理 requirements 的 FastAPI/uvicorn 残留，补 DeepSeek 接入与第三方复用边界 |
+| v1.9 | 2026-12-10 | **ECC + dsh-purge 工程机制吸收（机制全抄、内容筛选）**：新增 §15.24（ECC：skill 渐进加载/库存审计、instinct 成长、session hooks、AgentShield、contexts/rules 分层、multi-agent DAG；purge：能力预检、并发槽、角色头、claimed→observed、residual_unknown、资产图谱、锚点门、静默增量汇报、会话靶标绑定）；§13.6 技能加载/库存/退役；§15.19 开工预检/slot/claim 升级；§15.20 instinct 字段与 promote/prune/evolve；§15.22 AgentShield 式 spec 审计；§8 增 `capability_check`/`agent_slot`/`evidence_claim`/`residual_unknown`/`asset_segment`/`asset_fact`/`skill_catalog`/`agent_spec_audit` 八表（35→43），`asset`/`agent_message`/`lesson` 补列；明确不抄宿主破甲、webshell/隧道/横向、25 条演练计分 |
