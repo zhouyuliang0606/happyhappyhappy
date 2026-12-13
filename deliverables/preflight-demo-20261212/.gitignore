@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+runs/
+.env
+node_modules/
+data/
+packages/api/dist/
+packages/desktop/dist/
+*.db
+*.db-wal
+*.db-shm

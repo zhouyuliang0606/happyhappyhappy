@@ -9,7 +9,7 @@
 #     accepted: null   → 未提交（如负样本）
 #
 #   复现率计算只用 accepted: true 的案例（当前只有 1 条，样本严重不足）。
-#   **ARTEX 的 9,580 条 POC 才是更可信的基准**，见 docs/poc判定模式.md。
+#   **参考架构的 9,580 条 POC 才是更可信的基准**，见 docs/poc判定模式.md。
 
 
 version: 1

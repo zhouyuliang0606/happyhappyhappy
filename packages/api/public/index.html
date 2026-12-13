@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>preflight agent</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <svg class="icon-sprite" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-12.3 7.6L4 21l1.4-4.7A8.5 8.5 0 1 1 21 12Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6V21h-4v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H3v-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.3 7 7 4.3l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6V3h4v.1a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.1v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+    <symbol id="i-paperclip" viewBox="0 0 24 24"><path d="M20 11.5 12.6 19a4.6 4.6 0 0 1-6.5-6.5l8-8a3.1 3.1 0 0 1 4.4 4.4l-8 8a1.6 1.6 0 0 1-2.2-2.2l7.3-7.3"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 20h18.4Z"/><path d="M12 9v5M12 17.2v.1"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.4 2.8 8.3 7 10 4.2-1.7 7-5.6 7-10V6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.7"/><path d="M20 4v7h-7"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></symbol>
+  </svg>
+
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <span class="brand-mark">P</span>
+        <div class="brand-copy"><strong>preflight</strong><small>只读自检</small></div>
+      </div>
+
+      <button class="new-chat" id="new-chat-btn" type="button">
+        <svg class="ico"><use href="#i-plus"></use></svg>
+        <span>新对话</span>
+      </button>
+
+      <div class="side-search">
+        <svg class="ico"><use href="#i-search"></use></svg>
+        <input id="conv-search" type="search" placeholder="搜索对话" autocomplete="off" />
+      </div>
+
+      <div class="side-scroll">
+        <div class="side-label">工作区</div>
+        <div class="workspace-row">
+          <span class="ws-dot"></span>
+          <span class="ws-name">自动挖漏洞项目</span>
+          <span class="ws-badge">本地</span>
+        </div>
+        <div class="conversation-list" id="conversation-list"></div>
+      </div>
+
+      <div class="side-bottom">
+        <div class="side-health">
+          <span class="dot" id="api-dot"></span>
+          <span id="api-text">连接中…</span>
+        </div>
+        <button class="side-settings" id="settings-btn" type="button">
+          <svg class="ico"><use href="#i-settings"></use></svg>
+          <span>API 设置</span>
+        </button>
+        <div class="user-card">
+          <span class="avatar">P</span>
+          <div><strong>本地原型</strong><small>只读 · v0.1</small></div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-head">
+        <div class="chat-heading">
+          <div class="chat-title" id="chat-title">新对话</div>
+          <div class="chat-subtitle" id="chat-subtitle">输入目标，跑一次只读自检</div>
+        </div>
+        <div class="chat-actions">
+          <span class="run-pill hidden" id="run-status"></span>
+          <button class="icon-btn hidden" id="report-btn" type="button" title="查看最近报告">
+            <svg class="ico"><use href="#i-file"></use></svg>
+          </button>
+          <button class="icon-btn" id="context-toggle" type="button" title="上下文面板">
+            <svg class="ico"><use href="#i-panel"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="thread" id="thread"></div>
+
+      <div class="composer-dock">
+        <div class="composer" id="composer">
+          <textarea id="composer-input" rows="1" placeholder="给 agent 下指令，例如：对 http://127.0.0.1:8000 做一次只读自检"></textarea>
+          <div class="composer-bar">
+            <div class="composer-left">
+              <button class="model-chip" id="model-chip" type="button" title="配置模型 API">
+                <span class="model-dot"></span>
+                <span id="model-text">规则引擎 · 只读</span>
+                <svg class="ico"><use href="#i-settings"></use></svg>
+              </button>
+            </div>
+            <div class="composer-right">
+              <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+              <button class="stop-btn hidden" id="stop-btn" type="button" title="停止扫描">
+                <svg class="ico"><use href="#i-stop"></use></svg>
+              </button>
+              <button class="send-btn" id="send-btn" type="button" title="发送">
+                <svg class="ico"><use href="#i-arrow-up"></use></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="composer-foot">preflight 只发 GET，不写目标数据；请只测试自有或已授权目标。</div>
+      </div>
+    </main>
+
+    <aside class="context" id="context-panel">
+      <div class="ctx-head">
+        <span>运行上下文</span>
+        <button class="icon-btn" id="context-close" type="button" title="关闭">
+          <svg class="ico"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+
+      <section class="ctx-section wf-section">
+        <div class="ctx-title wf-title">
+          <span>Agent 执行图</span>
+          <span class="wf-badge" id="wf-badge">真实事件</span>
+          <button class="wf-tools" id="wf-tools" type="button">6 工具 · 白名单</button>
+        </div>
+        <div class="ctx-body" id="ctx-workflow"></div>
+        <div class="wf-foot">节点来自本次 run 的真实事件；计划、建面、证据与判定按事件增量出现。</div>
+      </section>
+
+      <section class="ctx-section">
+        <div class="ctx-title">Agent 运行时</div>
+        <div class="ctx-body" id="ctx-agent"></div>
+      </section>
+
+      <section class="ctx-section">
+        <div class="ctx-title">环境信息</div>
+        <div class="ctx-body" id="ctx-env"></div>
+      </section>
+
+      <section class="ctx-section">
+        <div class="ctx-title">后台进程</div>
+        <div class="ctx-body" id="ctx-processes"></div>
+      </section>
+
+      <section class="ctx-section">
+        <div class="ctx-title">能力与规则</div>
+        <div class="ctx-body" id="ctx-rules"></div>
+      </section>
+
+      <section class="ctx-section">
+        <div class="ctx-title">产出</div>
+        <div class="ctx-body" id="ctx-output"></div>
+      </section>
+    </aside>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

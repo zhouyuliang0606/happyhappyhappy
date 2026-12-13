@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>preflight</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(1200px 600px at 50% -10%, #dbeafe 0%, transparent 55%),
+        #f4f6fb;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .card { text-align: center; padding: 40px; }
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 18px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #1d4ed8, #4f46e5);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 30px;
+      font-weight: 800;
+      box-shadow: 0 18px 40px rgba(37, 99, 235, 0.3);
+    }
+    h1 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.4px; }
+    p { margin: 0; color: #64748b; font-size: 13px; }
+    .spinner {
+      width: 26px;
+      height: 26px;
+      margin: 26px auto 14px;
+      border-radius: 50%;
+      border: 3px solid #dbeafe;
+      border-top-color: #2563eb;
+      animation: spin 0.9s linear infinite;
+    }
+    .hint { margin-top: 22px; font-size: 12px; color: #94a3b8; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">P</div>
+    <h1>preflight</h1>
+    <p>正在启动本地服务…</p>
+    <div class="spinner"></div>
+    <p>API 与本地靶场就绪后自动进入</p>
+    <div class="hint">首次启动可能需要几秒钟；如果长时间无响应，请查看 data/desktop.log</div>
+  </div>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Skill 编写规范 v0.1
 
-> 结构模式来自对 ARTEX 0.4.8 的 68 个 skill / 493 个 SKILL.md 的观察（`skills/api-recon`、`skills/chains-web`、`skills/unauth-exploit`）。
+> 结构模式来自对参考实现0.4.8 的 68 个 skill / 493 个 SKILL.md 的观察（`skills/api-recon`、`skills/chains-web`、`skills/unauth-exploit`）。
 > **只借用结构，内容自写。** 本文档是"怎么写"，不是"写什么"。
 
 ---
@@ -15,7 +15,7 @@ skills/api-recon/
   refs/             ← 决策链，一个场景一个文件（按需读，不进上下文）
     web-sqli.md
     web-ssrf.md
-  scripts/          ← 参考实现（禁止直接跑，见门禁 A/B）
+  scripts/          ←参考实现（禁止直接跑，见门禁 A/B）
     harvest_static.py
     preload.js
 ```
@@ -193,9 +193,9 @@ agent 看到这个只会机械照做，遇到分支就懵。
 
 ---
 
-## 六、与 ARTEX 的差异
+## 六、与参考架构的差异
 
-| 维度 | ARTEX | 本项目 |
+| 维度 | 参考架构 | 本项目 |
 |---|---|---|
 | skill 数量 | 68 个（含 C2、隧道、AD、免杀） | 7 个（只覆盖自测） |
 | 判定归属 | agent 现场判断 | 规则引擎，agent 只出候选 |

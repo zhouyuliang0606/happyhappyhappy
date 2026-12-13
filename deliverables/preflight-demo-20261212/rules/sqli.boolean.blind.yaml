@@ -1,0 +1,27 @@
+id: sqli.boolean.blind
+name: 布尔盲注
+category: injection
+tier: P
+evidence_level: E3
+severity_base: high
+owasp: WSTG-INPV-05
+
+precondition:
+  - 报错型未命中
+  - 接口响应有稳定差异
+
+execute:
+  对比 ' AND 1=1-- 与 ' AND 1=2-- 的响应（各 2 次）
+
+judge:
+  confirmed: '两组响应 body 长度/内容差异 > 20% 且 2/2 次一致'
+  not_vuln: '两组响应一致'
+  inconclusive: True
+
+note: |
+  E3 证据，只算 probable，不进 Critical 门禁。必须 2 次重复确认，避免动态内容干扰。
+
+constraints:
+  - max_requests: 8
+  - no_write: true
+  - max_delay_s: 3

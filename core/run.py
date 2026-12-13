@@ -7,9 +7,14 @@ from dataclasses import asdict
 from datetime import datetime
 import html
 import json
+import os
 from pathlib import Path
 import random
+import re
 import secrets
+import sys
+import time
+from typing import Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -28,13 +33,58 @@ from core.models import (
     SEV_RANK,
     TIMEOUT,
     UA_POOL,
+    is_html_body,
+    is_same_template,
+    is_waf_or_block,
     media_type,
     normalize_sha,
     now_iso,
     sha256_hex,
 )
+from core.surface import build_surface
 
 DEFAULT_RULES_DIR = Path(__file__).resolve().parent.parent / "rules"
+RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
+
+
+def validate_run_id(run_id: str) -> str:
+    if not RUN_ID_RE.fullmatch(run_id):
+        raise ValueError(f"非法 run_id={run_id!r}：只允许字母、数字、点、下划线与短横线（1-80 字符）")
+    return run_id
+
+
+def last_event_seq(run_dir: Path) -> int:
+    events_path = run_dir / "events.jsonl"
+    if not events_path.exists():
+        return 0
+    last = 0
+    for line in events_path.read_text(encoding="utf-8").splitlines():
+        try:
+            last = max(last, int(json.loads(line).get("seq", 0)))
+        except (ValueError, json.JSONDecodeError):
+            continue
+    return last
+
+
+def make_event_emitter(
+    run_id: str,
+    run_dir: Path,
+    on_event: Callable[[dict], None] | None,
+) -> Callable[[str, dict], dict]:
+    """事件同时写 events.jsonl 并回调；seq 单调递增，供 SSE 断线重放。"""
+    seq = last_event_seq(run_dir)
+
+    def emit(event_type: str, payload: dict) -> dict:
+        nonlocal seq
+        seq += 1
+        event = {"seq": seq, "ts": now_iso(), "run_id": run_id, "type": event_type, "payload": payload}
+        with (run_dir / "events.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+        if on_event is not None:
+            on_event(event)
+        return event
+
+    return emit
 
 
 def fetch(url: str, method: str = "GET", retries: int = RETRIES, extra_headers: dict[str, str] | None = None) -> HttpResp | None:
@@ -226,18 +276,80 @@ def load_evidences_from_dir(run_dir: Path) -> list[Evidence]:
     return out
 
 
-def render_report(url: str, findings: list[Finding], evidences: list[Evidence]) -> str:
+COVERAGE_REASON_CN = {
+    "business_data": "确认匿名可读业务数据",
+    "auth_denied": "鉴权正常（401/403/跳登录）",
+    "not_deployed": "路径不存在（与基线一致）",
+    "public_data": "公开配置/展示数据",
+    "page_not_api": "返回页面而非接口",
+    "ambiguous_json": "200 + JSON 但语义不明",
+    "waf_or_error": "被拦截/限流/异常",
+    "unstable": "两次响应不一致",
+    "unreachable": "请求失败或超时",
+    "not_api_endpoint": "非 API 接口（本目标已有 API 候选）",
+    "dynamic_path": "路径含变量，暂不探测",
+    "method_not_get": "非 GET 方法，v1 不探测",
+    "side_effect_path": "疑似状态变更路径，跳过",
+    "probe_budget": "超出单次探测预算",
+    "homepage_unreachable": "首页不可达，未能建面",
+}
+
+
+def coverage_reason_text(reason: str) -> str:
+    return COVERAGE_REASON_CN.get(reason, reason or "未说明")
+
+
+def render_coverage_markdown(coverage: dict | None) -> str:
+    if not coverage:
+        return ""
+    summary = coverage.get("summary") or {}
+    items = coverage.get("items") or []
+    lines = [
+        "## 覆盖账本",
+        "",
+        f"- 应测/发现 {summary.get('total', 0)} 个 endpoint · 已测 {summary.get('tested', 0)} · "
+        f"跳过 {summary.get('skipped', 0)} · 缺失 {summary.get('missing', 0)}",
+    ]
+    skipped = [item for item in items if item.get("status") == "skipped"]
+    missing = [item for item in items if item.get("status") == "missing"]
+    if skipped:
+        lines += ["", "### 未探测（跳过）", ""]
+        lines += [f"- `{item.get('path', '')}` — {coverage_reason_text(item.get('reason', ''))}" for item in skipped]
+    if missing:
+        lines += ["", "### 缺失（未完成检查）", ""]
+        lines += [f"- `{item.get('path', '')}` — {coverage_reason_text(item.get('reason', ''))}" for item in missing]
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_report(url: str, findings: list[Finding], evidences: list[Evidence], coverage: dict | None = None) -> str:
     confirmed = [f for f in findings if f.verdict == "confirmed"]
     inconclusive = [f for f in findings if f.verdict == "inconclusive"]
     not_vuln = [f for f in findings if f.verdict == "not_vuln"]
 
-    if confirmed:
+    cov_summary = (coverage or {}).get("summary") or {}
+    cov_total = int(cov_summary.get("total", 0) or 0)
+    cov_tested = int(cov_summary.get("tested", 0) or 0)
+    cov_skipped = int(cov_summary.get("skipped", 0) or 0)
+    cov_missing = int(cov_summary.get("missing", 0) or 0)
+    all_skipped = bool(coverage) and not findings and cov_tested == 0 and cov_missing == 0
+
+    if not findings and cov_missing:
+        summary = "本次未能完成有效检查：目标不可达或没有发现可用接口。请查看下方覆盖账本。"
+    elif all_skipped:
+        summary = (
+            f"本次没有可探测的 API endpoint：发现 {cov_total} 个 endpoint，"
+            f"全部因范围/方法/预算跳过；不能据此判断目标安全。"
+        )
+    elif confirmed:
         top_sev = max(confirmed, key=lambda f: SEV_RANK.get(f.severity, 0)).severity
         summary = f"本次共检查 {len(findings)} 项，**发现 {len(confirmed)} 个确认存在的问题**（最高风险：{SEV_CN[top_sev]}）。"
     else:
         summary = f"本次共检查 {len(findings)} 项，**未发现确认存在的问题**。"
     if inconclusive:
         summary += f"另有 **{len(inconclusive)} 项无法自动确认**（例如被防火墙拦下、异常错误页或页面异常），需要人工看一眼。"
+    if (cov_skipped or cov_missing) and not all_skipped:
+        summary += f" 另有 **{cov_skipped} 个 endpoint 未探测、{cov_missing} 个缺失**，见覆盖账本；这些项没有写成“正常”。"
 
     lines = [
         "# 网站上线前安全自检报告",
@@ -255,6 +367,9 @@ def render_report(url: str, findings: list[Finding], evidences: list[Evidence]) 
         "## 检查结论",
         "",
     ]
+
+    if not findings:
+        lines += ["本次没有生成可判定的结论。原因见覆盖账本；这不等同于“安全”。", ""]
 
     for idx, f in enumerate(confirmed, 1):
         lines += [
@@ -277,6 +392,10 @@ def render_report(url: str, findings: list[Finding], evidences: list[Evidence]) 
         for f in not_vuln:
             lines.append(f"- **{f.title}**（证据 `{f.evidence_id}`）：{f.reason}")
         lines.append("")
+
+    coverage_md = render_coverage_markdown(coverage)
+    if coverage_md:
+        lines += [coverage_md]
 
     lines += ["## 核验过程与证据（白话说明）", ""]
     for ev in evidences:
@@ -311,7 +430,7 @@ def render_report(url: str, findings: list[Finding], evidences: list[Evidence]) 
     return "\n".join(lines).rstrip() + "\n"
 
 
-def render_html_report(url: str, findings: list[Finding], evidences: list[Evidence]) -> str:
+def render_html_report(url: str, findings: list[Finding], evidences: list[Evidence], coverage: dict | None = None) -> str:
     """生成单文件离线 HTML 报告：可直接拖拽发给同事，双击浏览器打开，支持打印 PDF 与一键复制摘要。"""
     esc = html.escape
     confirmed = [f for f in findings if f.verdict == "confirmed"]
@@ -319,15 +438,37 @@ def render_html_report(url: str, findings: list[Finding], evidences: list[Eviden
     not_vuln = [f for f in findings if f.verdict == "not_vuln"]
     ts = now_iso()
 
-    if confirmed:
+    cov_summary = (coverage or {}).get("summary") or {}
+    cov_total = int(cov_summary.get("total", 0) or 0)
+    cov_tested = int(cov_summary.get("tested", 0) or 0)
+    cov_skipped = int(cov_summary.get("skipped", 0) or 0)
+    cov_missing = int(cov_summary.get("missing", 0) or 0)
+    all_skipped = bool(coverage) and not findings and cov_tested == 0 and cov_missing == 0
+
+    if not findings and cov_missing:
+        summary_text = "本次未能完成有效检查：目标不可达或没有发现可用接口。请查看下方覆盖账本。"
+    elif all_skipped:
+        summary_text = (
+            f"本次没有可探测的 API endpoint：发现 {cov_total} 个 endpoint，"
+            f"全部因范围/方法/预算跳过；不能据此判断目标安全。"
+        )
+    elif confirmed:
         top_sev = max(confirmed, key=lambda f: SEV_RANK.get(f.severity, 0)).severity
         summary_text = f"本次共检查 {len(findings)} 项，发现 {len(confirmed)} 个确认存在的问题（最高风险：{SEV_CN[top_sev]}）。"
     else:
         summary_text = f"本次共检查 {len(findings)} 项，未发现确认存在的问题。"
     if inconclusive:
         summary_text += f"另有 {len(inconclusive)} 项无法自动确认（如被拦截或异常错误页），需要人工复核。"
+    if (cov_skipped or cov_missing) and not all_skipped:
+        summary_text += f" 另有 {cov_skipped} 个 endpoint 未探测、{cov_missing} 个缺失，见覆盖账本；这些项没有写成“正常”。"
 
     sev_color = {"critical": "#dc2626", "high": "#ea580c", "medium": "#d97706", "low": "#2563eb"}
+
+    no_findings_html = (
+        '<div class="card warn"><h3>本次没有生成可判定的结论</h3>'
+        '<p>原因见覆盖账本；这不等于目标安全。</p></div>'
+        if not findings else ""
+    )
 
     confirmed_html = ""
     for idx, f in enumerate(confirmed, 1):
@@ -358,6 +499,23 @@ def render_html_report(url: str, findings: list[Finding], evidences: list[Eviden
             for f in not_vuln
         )
         ok_html = f'<div class="card ok"><h3>已确认正常的项</h3><ul>{items}</ul></div>'
+
+    cov_html = ""
+    if coverage:
+        cov = coverage.get("summary") or {}
+        cov_items = coverage.get("items") or []
+        skip_items = "".join(
+            f"<li><code>{esc(str(item.get('path', '')))}</code>：{esc(coverage_reason_text(str(item.get('reason', ''))))}</li>"
+            for item in cov_items
+            if item.get("status") in ("skipped", "missing")
+        )
+        skip_block = f"<ul>{skip_items}</ul>" if skip_items else ""
+        cov_html = (
+            '<div class="card ev"><h3>覆盖账本</h3>'
+            f"<p>发现 {int(cov.get('total', 0) or 0)} 个 endpoint · 已测 {int(cov.get('tested', 0) or 0)} · "
+            f"跳过 {int(cov.get('skipped', 0) or 0)} · 缺失 {int(cov.get('missing', 0) or 0)}</p>"
+            f"{skip_block}</div>"
+        )
 
     ev_cards = ""
     for ev in evidences:
@@ -445,14 +603,456 @@ def render_html_report(url: str, findings: list[Finding], evidences: list[Eviden
   <div class="summary" id="sum">{esc(summary_text)}</div>
   <h2>检查结论</h2>
   {confirmed_html}
+  {no_findings_html}
   {inc_html}
   {ok_html}
+  {cov_html}
   <h2>核验过程与证据（白话说明）</h2>
   {ev_cards}
 </div>
 </body>
 </html>
 """
+
+
+API_PATH_HINTS = ("/api/", "/rest/", "/graphql", "/v1/", "/v2/", "/v3/", "/services/")
+SIDE_EFFECT_HINTS = ("logout", "signout", "delete", "remove", "destroy", "unsubscribe", "reset")
+SENSITIVE_KEY_HINTS = (
+    "phone", "mobile", "email", "idcard", "id_card", "userid", "user_id", "ownerid", "owner_id",
+    "tenantid", "tenant_id", "balance", "orderid", "order_id", "address", "password", "token", "secret",
+)
+PUBLIC_PATH_HINTS = ("config", "banner", "category", "dict", "public", "advert", "health", "meta")
+PUBLIC_FIELDS = {"id", "name", "url", "icon", "sort", "title", "description", "type", "status", "version", "locale"}
+ANONYMOUS_ADVICE = "在服务端为该接口强制加上登录态校验与角色权限校验，未登录请求统一返回 401/403，不要仅靠前端隐藏入口。"
+
+
+def is_api_candidate(path: str) -> bool:
+    lower = path.lower().split("?", 1)[0]
+    return any(hint in lower for hint in API_PATH_HINTS) or lower in ("/api", "/rest", "/graphql")
+
+
+def _json_keys(value: object, out: set[str], depth: int = 0) -> None:
+    if depth > 4 or len(out) >= 200:
+        return
+    if isinstance(value, dict):
+        for key, child in value.items():
+            out.add(str(key))
+            _json_keys(child, out, depth + 1)
+    elif isinstance(value, list):
+        for child in value[:5]:
+            _json_keys(child, out, depth + 1)
+
+
+def classify_anonymous(
+    resp: HttpResp | None,
+    baseline: dict | None,
+    target: str,
+    endpoint_path: str,
+) -> tuple[str, str, str, str]:
+    """匿名访问判定：先复用通用策略，再用字段画像区分业务数据 / 公开数据 / 语义不明。"""
+    verdict, base_reason, base_summary = STRATEGIES["anonymous_json_api"](resp, baseline, target, {}, [])
+
+    if verdict != "confirmed":
+        if resp is None:
+            code = "unreachable"
+        elif resp.status in (401, 403):
+            code = "auth_denied"
+        elif any(key in resp.final_url.lower() for key in ("login", "signin", "sso")):
+            code = "auth_denied"
+        elif is_waf_or_block(resp):
+            code = "waf_or_error"
+        elif resp.status in (404, 410) or is_same_template(resp, baseline, target):
+            code = "not_deployed"
+        elif is_html_body(resp):
+            code = "page_not_api"
+        else:
+            code = "ambiguous_json"
+        return verdict, base_reason, base_summary, code
+
+    try:
+        data = json.loads(resp.body.decode("utf-8", errors="replace").strip())
+    except Exception:
+        return "inconclusive", base_reason, base_summary, "ambiguous_json"
+
+    keys: set[str] = set()
+    _json_keys(data, keys)
+    lowered = {key.lower() for key in keys}
+    sensitive = sorted(
+        key for key in lowered if any(hint in key for hint in SENSITIVE_KEY_HINTS)
+    )
+    if sensitive:
+        preview = ", ".join(sensitive[:6])
+        return (
+            "confirmed",
+            f"未携带任何身份凭据即可读取包含 {preview} 等字段的非空 JSON 业务数据。",
+            f"不带 Cookie/Token 访问 {target} 返回 200 和非空 JSON（{len(resp.body)} 字节），字段包含 {preview}。",
+            "business_data",
+        )
+
+    public_path = any(hint in endpoint_path.lower() for hint in PUBLIC_PATH_HINTS)
+    if public_path and keys and keys <= PUBLIC_FIELDS:
+        return (
+            "not_vuln",
+            f"匿名返回的是公开配置/展示数据（字段仅 {', '.join(sorted(keys)[:6])}），不计入未授权访问。",
+            f"不带凭据访问 {target} 返回非空 JSON，但字段与路径形态符合公开配置/展示数据。",
+            "public_data",
+        )
+
+    return (
+        "inconclusive",
+        "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。",
+        f"不带凭据访问 {target} 返回 200 和非空 JSON（{len(resp.body)} 字节），字段画像不明确。",
+        "ambiguous_json",
+    )
+
+
+def probe_anonymous_endpoint(
+    endpoint: dict,
+    *,
+    host: str,
+    run_dir: Path,
+    baseline: dict | None,
+    emit: Callable[[str, dict], dict],
+    index: int,
+) -> tuple[Finding, dict]:
+    """一次匿名未授权 probe：control + attack 两次请求，truth 由响应字段画像判定。"""
+    target = str(endpoint["url"])
+    path = str(endpoint["path"])
+    probe_id = f"probe-{index:03d}"
+    emit("task.started", {"task_id": f"probe:{endpoint['id']}", "title": f"匿名访问 {path}", "endpoint": endpoint})
+    emit("probe.started", {
+        "probe_id": probe_id,
+        "standard": "authz.anonymous.access",
+        "endpoint": endpoint,
+    })
+
+    control = fetch(target, method="GET", retries=0)
+    attack = fetch(target, method="GET", retries=0)
+    vc, rc, sc, code_c = classify_anonymous(control, baseline, target, path)
+    va, ra, sa, code_a = classify_anonymous(attack, baseline, target, path)
+
+    if control is None or attack is None:
+        verdict, reason, summary, code = (
+            "inconclusive",
+            "两次匿名请求中有一次失败或超时，无法确认鉴权状态。",
+            "匿名探测未能拿到稳定响应。",
+            "unreachable",
+        )
+    elif control.status != attack.status:
+        verdict, reason, summary, code = (
+            "inconclusive",
+            f"两次匿名请求状态码不一致（{control.status} / {attack.status}），响应不稳定。",
+            "匿名探测的对照与重复结果不一致，按不确定处理。",
+            "unstable",
+        )
+    elif vc != va:
+        verdict, reason, summary, code = (
+            "inconclusive",
+            f"两次匿名请求的判定不一致（{vc} / {va}），响应不稳定。",
+            "匿名探测的对照与重复结果不一致，按不确定处理。",
+            "unstable",
+        )
+    else:
+        verdict, reason, summary, code = vc, rc, sc, code_c
+
+    eid_control = f"ev-anon-{index:03d}-c"
+    eid_attack = f"ev-anon-{index:03d}-a"
+    ev_control = make_evidence(
+        eid_control, target, host, control,
+        label=f"匿名对照 · {path}",
+        summary=f"control（第一次匿名访问）：{sc}",
+    )
+    ev_attack = make_evidence(
+        eid_attack, target, host, attack,
+        label=f"匿名重复 · {path}",
+        summary=f"attack（第二次匿名访问）：{sa}",
+    )
+    save_evidence(ev_control, run_dir, expected_host=host)
+    save_evidence(ev_attack, run_dir, expected_host=host)
+
+    for step, ev in (("control", ev_control), ("attack", ev_attack)):
+        emit("probe.evidence", {
+            "probe_id": probe_id,
+            "step": step,
+            "evidence": {
+                "id": ev.id,
+                "label": ev.label,
+                "status": ev.status,
+                "bytes": ev.bytes,
+                "url": ev.url,
+                "summary": ev.summary,
+            },
+        })
+
+    emit("probe.verdict", {
+        "probe_id": probe_id,
+        "standard": "authz.anonymous.access",
+        "endpoint": {"id": endpoint.get("id"), "path": path, "method": endpoint.get("method"), "params": endpoint.get("params") or []},
+        "verdict": verdict,
+        "reason": reason,
+        "evidence_ids": [eid_control, eid_attack],
+    })
+
+    short_path = path if len(path) <= 72 else f"{path[:69]}..."
+    if verdict == "confirmed":
+        title = f"接口 {short_path} 允许匿名读取业务数据"
+    else:
+        title = f"接口 {short_path} 匿名访问检查"
+    finding = Finding(
+        id=f"F-anon-{index:03d}",
+        rule=f"authz.anonymous.access@{path}",
+        tier="P",
+        title=title,
+        severity="critical",
+        verdict=verdict,
+        evidence_id=eid_attack,
+        reason=f"{reason}（对照 {eid_control} / 重复 {eid_attack}）",
+        advice=ANONYMOUS_ADVICE if verdict == "confirmed" else "",
+    )
+    emit("finding.created", {"finding": asdict(finding)})
+    emit("task.done", {
+        "task_id": f"probe:{endpoint['id']}",
+        "endpoint": endpoint.get("id"),
+        "verdict": verdict,
+        "evidence_ids": [eid_control, eid_attack],
+    })
+    coverage_item = {
+        "endpoint_id": endpoint.get("id"),
+        "path": path,
+        "method": endpoint.get("method"),
+        "source": endpoint.get("source"),
+        "params": endpoint.get("params") or [],
+        "status": "tested",
+        "reason": code,
+        "verdict": verdict,
+        "probe_id": probe_id,
+        "evidence_ids": [eid_control, eid_attack],
+    }
+    return finding, coverage_item
+
+
+def run_vertical_scan(
+    url: str | None,
+    *,
+    runs_root: Path = Path("runs"),
+    run_id: str | None = None,
+    on_event: Callable[[dict], None] | None = None,
+    delay_ms: int = 0,
+) -> dict:
+    """PRD 纵向 Demo：建面 -> 基线 -> 匿名 control/attack/truth -> coverage -> 报告。"""
+    if not url:
+        raise ValueError("纵向模式必须提供 --url")
+    raw_url = url.rstrip("/")
+    if run_id is not None:
+        run_dir = runs_root / validate_run_id(run_id)
+        if run_dir.exists():
+            raise FileExistsError(f"run 目录已存在：{run_dir}")
+    else:
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        run_dir = runs_root / stamp
+        if run_dir.exists():
+            run_dir = runs_root / f"{stamp}-{secrets.token_hex(2)}"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    state = {"run_id": run_dir.name, "target": raw_url, "mode": "vertical", "steps": []}
+    save_state(run_dir, state)
+
+    parsed = urlparse(raw_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}"
+    host = parsed.netloc
+    emit = make_event_emitter(run_dir.name, run_dir, on_event)
+
+    emit("run.started", {
+        "run_id": run_dir.name,
+        "target": raw_url,
+        "mode": "vertical",
+        "rules_count": 0,
+        "rules": [],
+        "resumed": False,
+    })
+    emit("plan.created", {
+        "plan_id": "plan-vertical-v1",
+        "target": raw_url,
+        "steps": [
+            {"id": "surface", "title": "建面", "detail": "抓首页、同源链接、表单、脚本、robots 与 sitemap，提取接口"},
+            {"id": "baseline", "title": "对照基准", "detail": "随机访问不存在的路径，识别软 404 与错误模板"},
+            {"id": "probe", "title": "匿名访问验证", "detail": "对发现的接口做 control / attack / truth，确认是否能匿名读取业务数据"},
+            {"id": "judge", "title": "判定与证据", "detail": "三态判定；每条结论绑定可复现证据"},
+            {"id": "report", "title": "覆盖账本与报告", "detail": "写清 tested / skipped / missing，不把没测写成正常"},
+        ],
+        "note": "全程只发 GET/HEAD，不写目标数据。",
+    })
+
+    findings: list[Finding] = []
+    coverage_items: list[dict] = []
+
+    emit("task.started", {"task_id": "surface", "title": "建面"})
+    emit("surface.started", {"target": raw_url})
+    endpoints, surface_meta = build_surface(raw_url, fetch)
+    for endpoint in endpoints:
+        emit("surface.node", {"endpoint": endpoint})
+    emit("surface.done", {
+        "total": len(endpoints),
+        "by_source": surface_meta.get("by_source") or {},
+        "homepage_status": surface_meta.get("homepage_status"),
+        "scripts_fetched": surface_meta.get("scripts_fetched", 0),
+        "sitemap_locs": surface_meta.get("sitemap_locs", 0),
+        "robots_paths": surface_meta.get("robots_paths", 0),
+    })
+    state["steps"].append({"id": "surface", "status": "done", "data": {"total": len(endpoints), **surface_meta}})
+    save_state(run_dir, state)
+
+    if surface_meta.get("error"):
+        emit("task.blocked", {"task_id": "surface", "reason": "homepage_unreachable"})
+        coverage_items.append({
+            "endpoint_id": "ep-000",
+            "path": raw_url,
+            "method": "GET",
+            "source": "html",
+            "params": [],
+            "status": "missing",
+            "reason": "homepage_unreachable",
+        })
+    else:
+        emit("task.done", {"task_id": "surface", "total": len(endpoints)})
+
+        emit("stage.started", {"stage": "baseline", "label": "采集不存在页面对照基准"})
+        baseline, _ = take_baseline(origin, host, run_dir)
+        state["steps"].append({"id": "baseline", "status": "done", "data": baseline})
+        save_state(run_dir, state)
+        emit("stage.done", {
+            "stage": "baseline",
+            "baseline": baseline and {
+                "id": baseline.get("id"),
+                "status": baseline.get("status"),
+                "bytes": baseline.get("bytes"),
+                "templates": len(baseline.get("templates") or []),
+            },
+        })
+
+        try:
+            probe_budget = int(os.environ.get("PREFLIGHT_PROBE_BUDGET", "40") or 40)
+        except ValueError:
+            probe_budget = 40
+        probe_budget = max(1, min(probe_budget, 200))
+
+        def eligible(endpoint: dict) -> bool:
+            method = str(endpoint.get("method") or "GET").upper()
+            return (
+                method in ("GET", "HEAD")
+                and not endpoint.get("dynamic")
+                and not any(hint in str(endpoint.get("path") or "").lower() for hint in SIDE_EFFECT_HINTS)
+            )
+
+        page_fallback = not any(is_api_candidate(str(endpoint["path"])) for endpoint in endpoints if eligible(endpoint))
+
+        probe_index = 0
+        for endpoint in endpoints:
+            path = str(endpoint["path"])
+            method = str(endpoint.get("method") or "GET").upper()
+            reason = ""
+            if method not in ("GET", "HEAD"):
+                reason = "method_not_get"
+            elif endpoint.get("dynamic"):
+                reason = "dynamic_path"
+            elif not is_api_candidate(path) and not page_fallback:
+                reason = "not_api_endpoint"
+            elif any(hint in path.lower() for hint in SIDE_EFFECT_HINTS):
+                reason = "side_effect_path"
+            elif probe_index >= probe_budget:
+                reason = "probe_budget"
+
+            if reason:
+                coverage_items.append({
+                    "endpoint_id": endpoint.get("id"),
+                    "path": path,
+                    "method": method,
+                    "source": endpoint.get("source"),
+                    "params": endpoint.get("params") or [],
+                    "status": "skipped",
+                    "reason": reason,
+                })
+                continue
+
+            probe_index += 1
+            if delay_ms > 0:
+                time.sleep(delay_ms / 1000)
+            finding, item = probe_anonymous_endpoint(
+                endpoint,
+                host=host,
+                run_dir=run_dir,
+                baseline=baseline,
+                emit=emit,
+                index=probe_index,
+            )
+            findings.append(finding)
+            coverage_items.append(item)
+            state["steps"].append({"id": f"probe:{endpoint['id']}", "status": "done", "finding": asdict(finding)})
+            save_state(run_dir, state)
+
+    tested = sum(1 for item in coverage_items if item["status"] == "tested")
+    skipped = sum(1 for item in coverage_items if item["status"] == "skipped")
+    missing = sum(1 for item in coverage_items if item["status"] == "missing")
+    reason_counts = Counter(item.get("reason", "") for item in coverage_items)
+    coverage = {
+        "target": raw_url,
+        "generated_at": now_iso(),
+        "summary": {
+            "total": 0 if surface_meta.get("error") else len(coverage_items),
+            "tested": tested,
+            "skipped": skipped,
+            "missing": missing,
+        },
+        "by_reason": dict(reason_counts),
+        "items": coverage_items,
+    }
+    (run_dir / "coverage.json").write_text(json.dumps(coverage, ensure_ascii=False, indent=2), encoding="utf-8")
+    emit("coverage.updated", {
+        "summary": coverage["summary"],
+        "by_reason": coverage["by_reason"],
+        "items": coverage_items,
+    })
+
+    evidences = load_evidences_from_dir(run_dir)
+    ordered_ev = sorted(evidences, key=lambda e: (0 if e.kind == "probe" else 1, e.id))
+    report = render_report(raw_url, findings, ordered_ev, coverage)
+    report_path = run_dir / "report.md"
+    report_path.write_text(report, encoding="utf-8")
+    html_report = render_html_report(raw_url, findings, ordered_ev, coverage)
+    html_path = run_dir / "report.html"
+    html_path.write_text(html_report, encoding="utf-8")
+    emit("report.ready", {"report": str(report_path), "html": str(html_path)})
+
+    counts = Counter(f.verdict for f in findings)
+    emit("done", {
+        "run_id": run_dir.name,
+        "target": raw_url,
+        "mode": "vertical",
+        "report": str(report_path),
+        "html": str(html_path),
+        "rules_count": 0,
+        "skipped_steps": [],
+        "coverage": coverage["summary"],
+        "counts": {
+            "confirmed": counts.get("confirmed", 0),
+            "inconclusive": counts.get("inconclusive", 0),
+            "not_vuln": counts.get("not_vuln", 0),
+        },
+    })
+
+    return {
+        "run_id": run_dir.name,
+        "target": raw_url,
+        "mode": "vertical",
+        "run_dir": str(run_dir),
+        "report_path": str(report_path),
+        "html_report_path": str(html_path),
+        "state_path": str(run_dir / "state.json"),
+        "skipped_steps": [],
+        "rules_count": 0,
+        "findings": findings,
+        "evidences": ordered_ev,
+        "coverage": coverage,
+    }
 
 
 def run_scan(
@@ -464,8 +1064,17 @@ def run_scan(
     no_baseline: bool = False,
     runs_root: Path = Path("runs"),
     resume_dir: Path | None = None,
+    run_id: str | None = None,
+    on_event: Callable[[dict], None] | None = None,
+    delay_ms: int = 0,
+    mode: str = "rules",
 ) -> dict:
-    """核心扫描入口（与 CLI 解耦；支持多路径与 state.json 断点续跑）。"""
+    """核心扫描入口（与 CLI 解耦；支持多路径、state.json 断点续跑与 JSONL 事件）。"""
+    if mode == "vertical":
+        if resume_dir is not None:
+            raise ValueError("纵向模式暂不支持断点续跑")
+        return run_vertical_scan(url, runs_root=runs_root, run_id=run_id, on_event=on_event, delay_ms=delay_ms)
+
     state: dict | None = None
     if resume_dir is not None:
         state = load_state(resume_dir)
@@ -473,14 +1082,20 @@ def run_scan(
             raise FileNotFoundError(f"无法续跑：未找到 {resume_dir / 'state.json'}")
         run_dir = resume_dir
         raw_url = str(state["target"]).rstrip("/")
+        state.setdefault("run_id", run_dir.name)
     else:
         if not url:
             raise ValueError("必须提供 --url 或 --resume")
         raw_url = url.rstrip("/")
-        run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
-        run_dir = runs_root / run_id
-        if run_dir.exists():
-            run_dir = runs_root / f"{run_id}-{secrets.token_hex(2)}"
+        if run_id is not None:
+            run_dir = runs_root / validate_run_id(run_id)
+            if run_dir.exists():
+                raise FileExistsError(f"run 目录已存在：{run_dir}")
+        else:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            run_dir = runs_root / stamp
+            if run_dir.exists():
+                run_dir = runs_root / f"{stamp}-{secrets.token_hex(2)}"
         run_dir.mkdir(parents=True, exist_ok=True)
         state = {"run_id": run_dir.name, "target": raw_url, "steps": []}
         save_state(run_dir, state)
@@ -489,6 +1104,14 @@ def run_scan(
     origin = f"{parsed.scheme}://{parsed.netloc}"
     host = parsed.netloc
     rules = load_rules(rules_dir, rule_ids=rule_ids)
+    emit = make_event_emitter(state["run_id"], run_dir, on_event)
+    emit("run.started", {
+        "run_id": state["run_id"],
+        "target": raw_url,
+        "rules_count": len(rules),
+        "rules": [r.id for r in rules],
+        "resumed": resume_dir is not None,
+    })
 
     done_steps: dict[str, dict] = {s["id"]: s for s in state.get("steps", []) if s.get("status") == "done"}
     skipped_steps: list[str] = []
@@ -498,11 +1121,22 @@ def run_scan(
         if "baseline" in done_steps:
             baseline = done_steps["baseline"].get("data")
             skipped_steps.append("baseline")
+            emit("stage.done", {"stage": "baseline", "skipped": True, "baseline": baseline})
         else:
+            emit("stage.started", {"stage": "baseline", "label": "采集不存在页面对照基准"})
             baseline, _ = take_baseline(origin, host, run_dir)
             state["steps"] = [s for s in state["steps"] if s["id"] != "baseline"]
             state["steps"].append({"id": "baseline", "status": "done", "data": baseline})
             save_state(run_dir, state)
+            emit("stage.done", {
+                "stage": "baseline",
+                "baseline": baseline and {
+                    "id": baseline.get("id"),
+                    "status": baseline.get("status"),
+                    "bytes": baseline.get("bytes"),
+                    "templates": len(baseline.get("templates") or []),
+                },
+            })
 
     findings: list[Finding] = []
     verdict_priority = {"confirmed": 3, "inconclusive": 2, "not_vuln": 1}
@@ -511,8 +1145,18 @@ def run_scan(
         if rule.id in done_steps and "finding" in done_steps[rule.id]:
             findings.append(Finding(**done_steps[rule.id]["finding"]))
             skipped_steps.append(rule.id)
+            emit("stage.done", {"stage": "rule", "rule": rule.id, "index": idx, "total": len(rules), "skipped": True})
             continue
 
+        emit("stage.started", {
+            "stage": "rule",
+            "rule": rule.id,
+            "name": rule.name,
+            "index": idx,
+            "total": len(rules),
+        })
+        if delay_ms > 0:
+            time.sleep(delay_ms / 1000)
         eid = f"ev-{idx:03d}"
         fid = f"F-{idx:03d}"
         method = str(rule.request.get("method", "GET")).upper()
@@ -549,6 +1193,8 @@ def run_scan(
         state["steps"] = [s for s in state["steps"] if s["id"] != rule.id]
         state["steps"].append({"id": rule.id, "status": "done", "finding": asdict(finding)})
         save_state(run_dir, state)
+        emit("finding", {"finding": asdict(finding)})
+        emit("stage.done", {"stage": "rule", "rule": rule.id, "index": idx, "total": len(rules), "verdict": verdict})
 
     evidences = load_evidences_from_dir(run_dir)
     ordered_ev = sorted(evidences, key=lambda e: (0 if e.kind == "probe" else 1, e.id))
@@ -559,6 +1205,21 @@ def run_scan(
     html_report = render_html_report(raw_url, findings, ordered_ev)
     html_path = run_dir / "report.html"
     html_path.write_text(html_report, encoding="utf-8")
+
+    counts = Counter(f.verdict for f in findings)
+    emit("done", {
+        "run_id": run_dir.name,
+        "target": raw_url,
+        "report": str(report_path),
+        "html": str(html_path),
+        "rules_count": len(rules),
+        "skipped_steps": skipped_steps,
+        "counts": {
+            "confirmed": counts.get("confirmed", 0),
+            "inconclusive": counts.get("inconclusive", 0),
+            "not_vuln": counts.get("not_vuln", 0),
+        },
+    })
 
     return {
         "run_id": run_dir.name,
@@ -583,25 +1244,55 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--auth-path", default=None, help="覆盖匿名越权探测路径，例如 /rest/admin/application-configuration")
     parser.add_argument("--no-baseline", action="store_true", help="跳过基线采样")
     parser.add_argument("--jsonl", action="store_true", help="输出 JSONL 事件流（供 API/jq 消费）")
+    parser.add_argument("--run-id", default=None, help="指定 run 目录名（API 使用；默认按时间生成）")
+    parser.add_argument("--runs-root", default="runs", help="run 产物根目录，默认 runs/")
+    parser.add_argument(
+        "--delay-ms",
+        type=int,
+        default=int(os.environ.get("PREFLIGHT_RULE_DELAY_MS", "0") or 0),
+        help="每条规则/每个 probe 开始前暂停的毫秒数（演示用，0-5000）",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("rules", "vertical"),
+        default="rules",
+        help="rules=固定规则回归集（默认）；vertical=建面 + 匿名访问纵向 Demo",
+    )
     args = parser.parse_args(argv)
 
     if not args.url and not args.resume:
         parser.error("必须提供 --url 或 --resume")
+    if not 0 <= args.delay_ms <= 5000:
+        parser.error("--delay-ms 必须在 0-5000 之间")
 
     rule_ids = [x.strip() for x in args.rules.split(",") if x.strip()] if args.rules else None
-    result = run_scan(
-        args.url,
-        rules_dir=Path(args.rules_dir),
-        rule_ids=rule_ids,
-        auth_path=args.auth_path,
-        no_baseline=args.no_baseline,
-        resume_dir=Path(args.resume) if args.resume else None,
-    )
+    on_event = None
+    if args.jsonl:
+        def on_event(event: dict) -> None:
+            print(json.dumps(event, ensure_ascii=False), flush=True)
+
+    try:
+        result = run_scan(
+            args.url,
+            rules_dir=Path(args.rules_dir),
+            rule_ids=rule_ids,
+            auth_path=args.auth_path,
+            no_baseline=args.no_baseline,
+            resume_dir=Path(args.resume) if args.resume else None,
+            run_id=args.run_id,
+            runs_root=Path(args.runs_root),
+            on_event=on_event,
+            delay_ms=args.delay_ms,
+            mode=args.mode,
+        )
+    except (ValueError, FileNotFoundError, FileExistsError) as exc:
+        print(f"[preflight] error: {exc}", file=sys.stderr, flush=True)
+        return 2
+    except Exception as exc:
+        print(f"[preflight] runtime error: {exc}", file=sys.stderr, flush=True)
+        return 3
 
     if args.jsonl:
-        for f in result["findings"]:
-            print(json.dumps({"type": "finding", **asdict(f)}, ensure_ascii=False))
-        print(json.dumps({"type": "done", "run_id": result["run_id"], "report": result["report_path"], "html": result["html_report_path"]}, ensure_ascii=False))
         return 0
 
     counts = Counter(f.verdict for f in result["findings"])

@@ -1,0 +1,53 @@
+id: recon.duplicate.impl
+name: 同功能重复实现（一份走鉴权、一份不走）
+category: authz
+tier: R
+evidence_level: E1
+severity_base: high
+owasp: WSTG-ATHZ-01
+
+# 来源：dgut 水电案例里的 getWechatUserById vs getWechatUserByIdd（双 d）。
+# 这类"历史遗留重复接口"通常就是绕过点，一行验证就能定性。
+
+requires:
+  - endpoint_list
+
+precondition:
+  - 接口清单里存在名字高度相似的接口对
+
+execute:
+  step_1_pairing:
+    desc: 找疑似重复对
+    signals:
+      - 名字编辑距离 ≤ 2（ById / ByIdd、getUser / getUserInfo）
+      - 参数集合 Jaccard 相似度 > 0.8
+      - 同一功能路径段（都在同一控制器/前缀下）
+  step_2_diff:
+    desc: 对每一对分别发同样请求，比较响应
+    record: [status, bytes, body_kind]
+
+judge:
+  confirmed: >-
+    一对接口中，一个返回 401/403，另一个返回 200 + 业务数据
+  confirmed_soft: >-
+    两者都返回 200，但返回的字段集合不同（一份多返回了敏感字段）
+  not_vuln: 两者响应一致
+  inconclusive: true
+
+note: |
+  **这类漏洞在代码 review 里看不出来，因为两份实现都很"正常"。**
+  它来自历史改造：新接口加了鉴权，老接口忘了下线或改名。
+
+  最有价值的形态：
+    /getUserById   → 403（新实现，有鉴权）
+    /getUserByIdd  → 200（老实现，无鉴权，还活着）
+
+  命中后不要只报"存在重复接口"——必须用老接口实际读到一条他人数据，
+  否则只是"代码异味"，不是漏洞。
+
+  注意：编辑距离要控在 2 以内，太大就是两个不同接口，噪音会爆炸。
+
+constraints:
+  max_pairs: 50              # 最多验证 50 对
+  max_requests: 100
+  no_write: true

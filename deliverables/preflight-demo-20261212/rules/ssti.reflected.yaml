@@ -1,0 +1,26 @@
+id: ssti.reflected
+name: 模板注入
+category: injection
+tier: P
+evidence_level: E1
+severity_base: critical
+owasp: WSTG-INPV-18
+
+precondition:
+  - 参数可能进入模板渲染
+
+execute:
+  payloads: ["${7*7}", "{{7*7}}", "<%=7*7%>", "#{7*7}", "${{7*7}}"] × positions
+
+judge:
+  confirmed: "响应出现 '49' 且 baseline 中无 '49'"
+  not_vuln: '响应原样回显 payload 或过滤'
+  inconclusive: True
+
+note: |
+  必须用 baseline 排除页面本来就有 49 的情况。只做算术，不碰系统命令。
+
+constraints:
+  - max_requests: 15
+  - no_write: true
+  - arithmetic_only: true

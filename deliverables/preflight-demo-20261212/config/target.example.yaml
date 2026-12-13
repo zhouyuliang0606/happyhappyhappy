@@ -1,0 +1,146 @@
+# 目标配置模板（target.yaml）—— 对齐 PRD v1.4
+#
+# 作用：作为「采集 + 身份重放 + 四层判定 + 边界门禁」的统一输入配置。
+#       OpenAPI 只能描述接口清单，装不下账号画像、健康检查接口、资源池、W 档回滚与预算控制。
+
+# ── 项目与运行模式 ──────────────────────────────────────────────────────
+project: shop
+env: staging                 # dev | staging | prod
+profile: selfcheck           # selfcheck（追求覆盖与门禁）| bounty（追求可提交性）
+mode: fast                   # fast（Phase 1 确定性扫盘 5-30m）| deep（Phase 1 + Phase 2 探索图 1-4h）
+base_url: https://staging.shop.com
+
+# ── 授权台账（bounty 必填，无凭证 G1 门禁拒绝启动；selfcheck 可空）───────
+authorization:
+  ref: null                  # 授权书编号 / SRC 工单号
+  scope_note: null           # 授权范围原文摘要（最小范围原则：严禁扩大到根域名）
+  authorized_by: null
+  expires_at: null
+  window_start: null         # 允许测试的时间窗
+  window_end: null
+
+# ── 作用域与速率限制（deny 恒优先）──────────────────────────────────────
+scope:
+  allow_hosts:               # 必须写死具体子域，禁止通配或扩大成根域名
+    - staging.shop.com
+  allow_methods: [GET, HEAD, OPTIONS]
+  deny_paths:
+    - /api/pay/*             # 支付类禁止任何探测写
+    - /api/admin/*/delete
+  allow_tiers: [R, P]        # R 只读 | P 探测 | W 可清理写 | D 破坏性（selfcheck 默认 [R, P]，bounty 可开 [R, P, W]）
+  max_rps: 10                # selfcheck 默认 10 | bounty 默认 5（可配置上限 30，受熔断保护）
+
+# ── 建面来源（Phase 1 W1）───────────────────────────────────────────────
+surface:
+  openapi: ./openapi.yaml    # 有则解析，接口清单最准
+  route_table: ./routes.txt  # 与前端调用求差集 → 影子接口
+  crawl: true                # 无 openapi 时爬取
+  bundle_extract: true       # 从前端 JS bundle 静态提取
+  runtime_harvest: true      # playwright 运行时抓包
+
+# ── 账号池与 Token 健康检查（§5.9 AuthHealthCheck）───────────────────────
+# 规则依赖：
+#   authz.anonymous.access   → 仅需 anonymous
+#   authz.role.escalation    → user_a + admin
+#   idor.read.cross_tenant   → user_a + user_b + profile
+#   idor.param.ownership     → user_a + resources + profile
+accounts:
+  - role: anonymous
+    note: 不带任何凭据
+
+  - role: user_a
+    type: bearer             # bearer | cookie | header | basic
+    token: ${TOKEN_A}        # 从环境变量读取，绝不落盘明文
+    health_check:            # ★ 防 Token 过期返回 401 被误判为“越权防御生效”
+      method: GET
+      path: /api/me
+      expect_status: 200
+    profile:                 # ★ 标识画像（IDOR 归属判定依据）
+      phone_tail: "1234"
+      tenant_id: "t-1001"
+      user_id: "u-1001"
+      email_domain: "example.com"
+
+  - role: user_b
+    type: bearer
+    token: ${TOKEN_B}
+    health_check:
+      method: GET
+      path: /api/me
+      expect_status: 200
+    profile:
+      phone_tail: "5678"
+      tenant_id: "t-2002"
+      user_id: "u-2002"
+      email_domain: "example.org"
+
+  - role: admin
+    type: cookie
+    cookie: ${ADMIN_COOKIE}
+    health_check:
+      method: GET
+      path: /api/admin/me
+      expect_status: 200
+    note: 仅用于垂直越权验证
+
+# ── 越权探测与 W 档回滚配置（§5.1 / 越权检测引擎设计.md）──────────────────
+probe_limits:
+  max_param_replacements: 3  # selfcheck 3 / bounty 30
+  max_id_enum: 3             # selfcheck 3 / bounty 20
+  max_requests_per_ep: 10    # selfcheck 10 / bounty 50
+
+privilege_tests:             # 垂直越权重放用例（可选）
+  - name: "普通用户尝试导出全量用户"
+    tier: R
+    high_priv: admin
+    low_priv: user_a
+    request: {method: GET, path: /api/admin/users/export}
+    expect_denied: [401, 403]
+
+# W 档写操作回滚协议示例（失败则暂停后续 W 档并写入 cleanup_pending）
+write_ops: []
+#  - name: "测试订单越权创建"
+#    tier: W
+#    account: user_a
+#    create: {method: POST, path: /api/order, body: {item_id: 1, qty: 1}, extract_id: "$.data.id"}
+#    rollback: {method: DELETE, path: "/api/order/{new_id}"}
+#    verify_cleanup: true
+
+# ── 资源池（IDOR 需要“自己的”和“别人的”）──────────────────────────────────
+resources:
+  order_ids:
+    mine: ["1001"]
+    others: ["1002", "1003"]
+  file_ids:
+    mine: ["f-001"]
+    others: ["f-002"]
+
+# ── 带外（盲注 / SSRF 用）───────────────────────────────────────────────
+oast:
+  domain: null               # 如 abc123.oast.example
+  enabled: false
+
+# ── 判定分层与去重（§5.6 / §5.7 / §5.9）──────────────────────────────────
+judge:
+  hard_exclude: true         # 第一层：规则硬排除
+  llm_classify: true         # 第三层：LLM 语义分级（按需）
+  case_merge: true           # finding_case 根因去重归并
+  arbitration:
+    min_priority: 0.5        # 第四层：进人工队列的阈值（不阻塞 run，仅阻塞 G4 出报告）
+    daily_limit: 20
+
+# ── Phase 2 深度探索与记忆（mode: deep 时生效）───────────────────────────
+exploration:
+  max_duration_min: 120      # 默认 2 小时，支持随时暂停与跨天 resume
+  consecutive_no_finding: 5  # 连续 N 次无新发现止损
+  idle_heartbeat_sec: 600    # 事件驱动为主，可选定时巡检兜底（0=关闭）
+  memory:
+    window: 200000
+    tier1_archive_trigger: 0.60
+    enable_long_term_memory: true
+
+# ── 禁写清单（与 scope.deny_paths 叠加，且注入 Phase 2 system prompt 顶部）
+write_deny:
+  - /api/pay/*
+  - /api/order/*/refund
+  - /api/user/*/password

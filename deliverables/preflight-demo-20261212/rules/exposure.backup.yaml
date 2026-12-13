@@ -1,0 +1,34 @@
+id: exposure.backup
+name: 敏感目录浏览或备份文件暴露
+label: 目录浏览与备份文件探测
+category: exposure
+tier: R
+evidence_level: E1
+severity_base: high
+owasp: WSTG-CONF-04
+
+precondition:
+  - 目标为 Web 站点
+
+request:
+  method: GET
+  paths:
+    - /ftp
+    - /backup.zip
+    - /db.sql
+
+judge:
+  strategy: directory_or_backup
+  params: {}
+  confirmed: '200 且开启目录浏览，或返回 >1KB 的压缩/二进制/SQL 备份文件'
+  not_vuln: '404/410 或命中归一化基线模板'
+  inconclusive: true
+
+advice: 关闭 Web 服务器的目录浏览功能（如 Nginx 设置 autoindex off），并删除或移出公网目录下的备份包与敏感文档。
+
+note: |
+  只检查少量高危入口，不做全站爆破。返回 200 但为普通 HTML 页面时判 not_vuln，避免 SPA 误报。
+
+constraints:
+  - max_requests: 5
+  - no_write: true

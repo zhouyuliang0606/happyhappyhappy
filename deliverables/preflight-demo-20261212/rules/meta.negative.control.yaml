@@ -1,0 +1,31 @@
+id: meta.negative.control
+name: 规则库自检（不存在路径负样本）
+label: 负样本自检（防误报体检项）
+category: meta
+tier: R
+evidence_level: E1
+severity_base: low
+
+precondition:
+  - 已采集基线模板
+
+request:
+  method: GET
+  path: "{random_path}"
+
+judge:
+  strategy: negative_control
+  params:
+    check_strategies:
+      - body_signature
+  confirmed: "不允许出现 confirmed（出现即表示判定器误报）"
+  not_vuln: "与归一化基线模板一致且所有敏感路径判定器零误报"
+  inconclusive: true
+
+note: |
+  B3 防假通过：本规则真实调用已注册的 body_signature 判定策略复测随机不存在路径，
+  只要任一规则在不存在路径上误报 confirmed，自检即报警失败。
+
+constraints:
+  - max_requests: 1
+  - no_write: true

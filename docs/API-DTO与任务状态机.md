@@ -92,7 +92,7 @@ export interface ErrorDTO {
 | GET | `/api/projects/:id/config` | 读 target.yaml |
 | PUT | `/api/projects/:id/config` | 写配置（校验 scope/账号） |
 | POST | `/api/projects/:id/config/validate` | 校验配置，返回缺项 |
-| POST | `/api/runs` | 启动 run（body: project_id, profile, intensity） |
+| POST | `/api/runs` | 启动 run（body: target, mode?, rules?）；`mode=vertical` 走建面 + 匿名验证，默认 `rules` |
 | GET | `/api/runs` | run 列表（状态/计数） |
 | GET | `/api/runs/:id` | run 详情 |
 | POST | `/api/runs/:id/pause` | 暂停（合作式，当前 step 后停） |
@@ -104,6 +104,7 @@ export interface ErrorDTO {
 | GET | `/api/evidence/:id` | 证据元数据 |
 | GET | `/api/evidence/:id/blob` | 原始响应体（支持 Range） |
 | GET | `/api/runs/:id/findings` | finding 列表 |
+| GET | `/api/runs/:id/coverage` | 覆盖账本（tested / skipped / missing + reason） |
 | GET | `/api/findings/:id` | finding 详情（证据/报告） |
 | PATCH | `/api/findings/:id` | 人工改状态/备注 |
 | POST | `/api/findings/:id/retest` | 复测 |
@@ -117,6 +118,27 @@ export interface ErrorDTO {
 - `GET /api/memory/search`、`GET /api/memory/doc?path=`、`POST /api/memory/pin`
 - `GET/POST /api/agent-specs`、`POST /api/agent-specs/:id/approve`
 - `GET /api/system/metrics`
+
+### 2.3 原型对话 API（2026-12-12 新增）
+
+当前工作台先走“会话 + 消息 + run 关联”的最小形态；仍复用上面的 run / SSE / evidence / report。
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/api/conversations` | 会话列表（标题、最后消息、运行次数） |
+| POST | `/api/conversations` | 新建会话 |
+| GET | `/api/conversations/:id` | 会话详情 + 消息 + 关联 run |
+| POST | `/api/conversations/:id/messages` | 发一条用户消息；返回 agent 回复，可能启动 run |
+| GET | `/api/lab/status` | 本地靶场 8000 探活 |
+| GET | `/api/agent/info` | 当前 provider / 模型 / 工具白名单 / 隔离规则 |
+| GET | `/api/settings/llm` | 读取模型配置（Key 脱敏） |
+| PUT | `/api/settings/llm` | 保存/清除模型配置（写本机 `data/llm-config.json`） |
+| POST | `/api/settings/llm/test` | 用当前表单/已存配置真实测试一次模型连接 |
+
+消息字段：`role`（user/agent）、`kind`（text / run_start / run_summary / report）、`run_key`、`content`。
+`POST messages` 的 body：`{content}`；当前为自测模式，操作者负责确认目标为自有或已授权，不在 API 层逐目标要求授权字段。
+每条 agent 消息可关联 `tool_call` 记录（工具名、参数、结果摘要、状态），用于前端展示真实工具轨迹；`GET /api/agent/info` 返回当前 provider、模型、工具白名单与隔离规则。
+
 
 ## 3. 事件协议（JSONL + SSE）
 

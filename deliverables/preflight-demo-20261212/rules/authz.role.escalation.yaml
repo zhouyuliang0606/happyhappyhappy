@@ -1,0 +1,26 @@
+id: authz.role.escalation
+name: 普通用户访问管理员接口
+category: authz
+tier: P
+evidence_level: E1
+severity_base: critical
+owasp: WSTG-ATHZ-02
+
+precondition:
+  - 有普通用户和管理员两类账号
+  - 已知管理接口清单
+
+execute:
+  用普通用户 token 请求管理接口，记录状态与 body
+
+judge:
+  confirmed: 'status == 200 且 body 含管理数据（用户列表/配置/统计）'
+  not_vuln: 'status in (401, 403)'
+  inconclusive: True
+
+note: |
+  管理接口返回空数组也算泄露（能调通即证明鉴权缺失），但要看是否含他人数据才定 critical。
+
+constraints:
+  - max_requests: 1 每接口
+  - no_write: true

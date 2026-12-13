@@ -1,0 +1,24 @@
+id: cookie.missing.httponly
+name: Cookie 缺 HttpOnly
+category: config
+tier: R
+evidence_level: E1
+severity_base: medium
+owasp: WSTG-SESS-02
+
+precondition:
+  - 响应 Set-Cookie 且 cookie 名含 session 语义
+
+execute:
+  同上
+
+judge:
+  confirmed: 'session 类 cookie 无 HttpOnly'
+  not_vuln: '带 HttpOnly'
+  inconclusive: True
+
+note: |
+  前端需要读的 cookie（csrf token 之类）缺 HttpOnly 是设计如此，判 not_vuln 并记 note。
+
+constraints:
+  - max_requests: 1

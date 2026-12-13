@@ -1,0 +1,57 @@
+id: idor.param.ownership
+name: 多参数归属校验不全（同一账号、只换另一个参数）
+category: authz
+tier: P
+evidence_level: E1
+severity_base: medium
+owasp: WSTG-ATHZ-04
+
+# 来源：dgut 水电案例（SEC-DGUT-001）。
+# 这是 idor.read.cross_tenant 测不出来的盲区：
+# 后者用"两个账号交叉访问"，本规则用"一个账号、换非身份参数"。
+
+requires:
+  - one_account              # 只需一个合法账号
+  - resource_id_list         # 能拿到 2-3 个同类资源 id（自己 + 他人）
+
+precondition:
+  - 接口同时接收 ≥2 个身份相关参数（如 userId + roomId / uid + orderId / tenantId + docId）
+  - 其中至少一个参数是"资源 id"，且资源 id 可跨用户共享
+
+execute:
+  method: [GET, POST]
+  steps:
+    - 保持身份参数（userId/uid/token 对应的那个）为本人
+    - 只替换资源参数（roomId/meterId/orderId/docId）为他人值
+    - 对比响应：是否返回他人资源
+  variants:
+    - 逐个替换：一次只改一个参数，定位哪个没校验
+    - 组合替换：两个都改，看是否全放行
+
+judge:
+  confirmed: >-
+    resp.status == 200
+    AND resp.body 含资源 id == 被替换的他人值
+    AND resp.body 含归属字段（roomName/ownerId/userPhone 等，非本人）
+  confirmed_soft: >-
+    resp.status == 200 AND resp.body 含他人资源 id 但字段全为空/零值
+  not_vuln: resp.status in (401, 403, 404) OR body 提示"无权访问其他用户数据"
+  inconclusive: true
+
+note: |
+  **这是 IDOR 最常见、也最容易被漏掉的一种。**
+  全局拦截器通常只校验"身份参数"，忘了资源参数也要校验归属。
+
+  判定关键：请求里有两个以上身份/资源参数时，必须逐个替换试，
+  不能只试身份参数（那会得到 403，误以为安全）。
+
+  典型案例：/wechatData/getLeftValue?userId=<本人>&roomId=<他人>
+  → userId 校验通过（是本人），roomId 未校验 → 返回他人房间余额。
+
+  反例（判 inconclusive）：替换后返回 200 但 body 是空对象或全零值，
+  说明接口存在但该资源不存在，不能判 confirmed。
+
+constraints:
+  max_replacements: 3        # 每个参数最多替换 3 个值（证明可枚举即可）
+  no_write: true
+  enumerate_range: 3         # 若 id 连续，最多验证 3 个（不要全量拉取）
