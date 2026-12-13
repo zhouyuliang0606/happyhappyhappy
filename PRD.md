@@ -1,6 +1,14 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.9 ｜ 状态：设计收口版（自测红队档 + 多 Agent 协作 + 复盘成长 + 对抗式复核 + 自定义 Agent / 记忆 Wiki + ECC/purge 工程机制）
+> 版本 v1.11 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+>
+> **v1.11 变更**（口径修正，2026-12-14）：
+> 1. **命令执行放宽（§15.19 工具面）**：宿主零 shell 不变，容器内改为"先宽后紧"——通用 `bash` + `script_sandbox`（均提到 P0），出站由容器网络层强制走 egress 代理，档位约束在出口（R/P 只放行读方法），黑名单只拦 §4.2 红线；nuclei/ffuf 进 P0 执行集。配套 `docs/执行沙箱与工具网关规格.md` §5 重写、新增 §8.1（子 agent 会话隔离，容器按 run/档位不按 agent）。
+> 2. **nuclei 模板数字口径统一**（附录 A.5）：14,057 全量 → 3,205 候选池（22.8%）→ 约 800 默认执行集；同步 `工具注册表.md` 与 `docs/证明标准-v1.md`。
+>
+> **v1.10 变更**（首个可执行 Demo 纵切）：
+> 1. **新增 §4.3 首个可执行 Demo 纵切**：只给 `base_url + scope`，自动建面 → 匿名 control/attack/truth → 三态判定 → 证据 + 覆盖账本，避免把功能清单误作 Demo 验收。
+> 2. 实现口径同步到 `docs/PRD纵向Demo-v1.md`；本地靶场实测发现 17 个 endpoint、实测 8 个，9 条只读规则保留为回归集。
 >
 > **v1.9 变更**（ECC + dsh-purge 机制吸收，**机制全抄、内容筛选**）：
 > 1. **新增 §15.24 外部工程体系吸收**：ECC 的 skill 渐进加载/库存审计、instinct 成长、session hooks、AgentShield、contexts/rules 分层、multi-agent DAG；dsh-purge 的能力预检、并发槽、角色头、claimed→observed、residual_unknown、资产图谱、锚点门、静默增量汇报、会话靶标绑定。
@@ -11,7 +19,7 @@
 >
 > **v1.8 变更**（固定+自定义子 Agent、记忆 Wiki）：
 > 1. **新增 §15.22 自定义子 Agent**：固定 profile 为底座，orchestrator 可起草 `agent_spec`；权限只收窄、工具取交集、必须声明 `output_schema`，冒烟+审批+版本化后才 active。
-> 2. **新增 §15.23 记忆 Wiki**：Markdown + YAML frontmatter 为真相源，FTS5/BM25 检索，**不做 RAG/向量**；run/target/global 三层，global 需晋升门槛；压缩直接采用 ARTEX noa 规则。
+> 2. **新增 §15.23 记忆 Wiki**：Markdown + YAML frontmatter 为真相源，FTS5/BM25 检索，**不做 RAG/向量**；run/target/global 三层，global 需晋升门槛；压缩直接采用参考架构的增量压缩规则。
 > 3. **数据模型 v1.8 增量**：`agent_spec` / `memory_doc` 两表（33 → 35）；`agent_run` 加 `spec_id/spec_version`（§8）。
 > 4. **§12.11/12.12 加验收**；§10 加自定义 agent 越权/膨胀风险；§9 定技术栈 A（Fastify+TS），清理 FastAPI/uvicorn 残留，并记录 DeepSeek 接入/复用边界。
 > 5. **执行/产品契约**：新增 API/DTO 与任务状态机、Web 页面与交互、执行沙箱与工具网关、P0 实施计划四份规格（§9）。
@@ -19,7 +27,7 @@
 > **v1.7 变更**（critic 对抗式复核）：
 > 1. **新增 §15.21 对抗式复核**：结果节点临时起只读 `critic`，成功挑缺陷、失败给方向；材料性反驳阻断 `confirmed`；用户决定是否转发主 agent。
 > 2. **数据模型 v1.7 增量**：`critique` 表（32 → 33）；`agent_run.profile` 增加 `critic`（§8）。
-> 3. **§15.19 角色加 `critic`**；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清“ARTEX 能写/能打穿，限制的是本产品执行环境”。
+> 3. **§15.19 角色加 `critic`**；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清“参考架构能写/能打穿，限制的是本产品执行环境”。
 >
 > **v1.6 变更**（复盘与成长闭环）：
 > 1. **新增 §15.20 复盘与成长**：每次 run 后生成运行复盘 → 提炼候选 lesson → 校验 → 应用到规则/证明标准/prompt/模型路由 → 指标回看；三层 scope（run/target/global），无证据不升级。
@@ -36,7 +44,7 @@
 > 1. **修正 v1.3“3 天 4.3M 上下文”过度假定**：bounty 与深度自测定位修正为 **“快检（5–30 分钟确定性扫盘）+ 深度攻坚（1–4 小时，支持跨天暂停/`resume`）”**。上下文以 **Tier 1 无损归档 + 业务对象摘要（`compactFinding`）+ 跨会话 `memory`** 为核心（Tier 2/3 连续蒸馏降为可选，不作为默认硬门槛）。
 > 2. **打通双引擎主流程（§9）**：合并前半部「W1→W2→W3 规则流水线」与后半部「探索图循环」——**Phase 1 确定性扫盘**先跑完已知面与 AuthProbe 矩阵，产出初始 `surface` + `fact` + `finding`；**Phase 2 按需探索补漏**再由 `planner`/`worker` 在探索图上深挖；两阶段共用同一套 `judge` 工具 → `finding_case` 判重 → 仲裁 → 报告。
 > 3. **统一角色与接口口径（§15.5）**：彻底对齐为 **3 个 Agent 角色（`goals_init` 仅首轮拆解 + `planner` 规划 + `worker` 执行）+ 1 个确定性工具（`judge`，替代 `verifier` agent）+ 工作台 6 种人工操舵（`mainagent` 职责吸收进工作台，不再独立成对话 agent，不设 `sidequestion`）**。
-> 4. **统一技术栈、档位、速率与数据模型**：清理 §16 残留的 FastAPI 描述，全篇统一 **Fastify + TS + Python + SQLite**；全篇统一四档 **`R / P / W / D`**（清理残留 `C`/`L3`）；对齐 bounty `max_rps`（默认 5、可配置上限 30 受熔断约束）；统一 §8 数据模型口径（吸收 `exploration_node` 单表 7 类节点、9 态 `finding`、`finding_case` 判重、`intercept_rule` 三态与 `position` 证据序）；补入 **Token 失效健康检查、W 档回滚失败兜底、去重判重** 三条边界协议（§5.9），并回流 `docs/internal/` 对 §5.7/§5.8/§14 的修正。
+> 4. **统一技术栈、档位、速率与数据模型**：清理 §16 残留的 FastAPI 描述，全篇统一 **Fastify + TS + Python + SQLite**；全篇统一四档 **`R / P / W / D`**（清理残留 `C`/`L3`）；对齐 bounty `max_rps`（默认 5、可配置上限 30 受熔断约束）；统一 §8 数据模型口径（吸收 `exploration_node` 单表 7 类节点、9 态 `finding`、`finding_case` 判重、`intercept_rule` 三态与 `position` 证据序）；补入 **Token 失效健康检查、W 档回滚失败兜底、去重判重** 三条边界协议（§5.9），并回流内部研究资料对 §5.7/§5.8/§14 的修正。
 >
 > **v1.3 变更**（心跳唤醒 + 通知）：
 > §15.7 侧问改为**不要**；新增 §15.18 唤醒机制（事件驱动为主 + 可选巡检兜底 + 单调水位线防重复）；新增 §16.8 通知（六渠道 + realtime/digest）。（注：原“8 小时 × 3 天”量级假定已在 v1.4 修正为 1–4 小时可断点续跑。）
@@ -51,13 +59,13 @@
 > §5.1 三档改**四档**（R / P / **W 可清理写** / D 破坏性），W 档必须声明回滚协议；
 > §5.1.1 新增「约束强度按 profile 放开」（bounty 下 W 免审、替换 30 次、枚举 20 个、rps 30）。
 > 起因：20 目标校准误报 6→0 但只产出 8 条 HSTS（submittable 1 分），证明引擎只会匿名测配置。
-> 配套 `docs/internal/越权检测引擎设计.md`（身份替换重放 + AuthProbe 四步法 + 垂直越权三路径）。
+> 配套内部研究《越权检测引擎设计》（身份替换重放 + AuthProbe 四步法 + 垂直越权三路径）。
 >
 > **v1.0 变更**（探索架构：开放式但终点固定）：
 > §4.1 加 W4 探索模块、§4.2 改为"不做利用与后渗透"并点明"探索空间与红队一致"；
 > §15 新增 15.13 探索循环（候选四来源 + expected_value 排序）、15.14 intent 模型
 > （**只有四类 kind，没有 exploit/escalate/lateral/persist**）、15.15 证明即止
-> （分界线在验证之后 + 四条理由）、15.16 停止条件六条、15.17 与 ARTEX 对照（抄哪停哪）。
+> （分界线在验证之后 + 四条理由）、15.16 停止条件六条、15.17 与参考架构对照（抄哪停哪）。
 > §8 加 intent 表。
 >
 > **v0.9 变更**（新增执行中干预：插话）：
@@ -78,7 +86,7 @@
 > （两容器 / 127.0.0.1 无认证 / 三卷持久化 / 镜像体积预算 / 6 条验收）。
 > 配套产出 `docs/部署方案.md` + `deploy/` 三个文件。
 >
-> **v0.6 变更**（Agent 架构与记忆，整体借鉴 ARTEX AI 基础设施）：
+> **v0.6 变更**（Agent 架构与记忆，整体借鉴参考架构的 AI 基础设施）：
 > 新增 §15（12 小节）：三层记忆 + 归档可回读、5 节点压缩管线、成对保护、
 > 触发阈值配置、**角色从 11 个砍到 3 个**（planner/worker/verifier）、
 > run→stage→step 状态机、sidequestion 独立预算、llmrec、llmpool、上下文面板。
@@ -99,9 +107,9 @@
 > 新增 §5.5 Profile、§6.5 可提交性评分、§6.6 提交稿生成；§3 北极星改为双 profile 双指标；
 > §4 范围按 profile 拆分；§8 加 3 个字段；§10 加 2 条风险。**内核（面/规则/证据/去重/图）不变。**
 >
-> **v0.2 变更**（吸收 ARTEX skill 层的工程规范，来源：68 个 skill / 493 个 SKILL.md 的实测结构）：
+> **v0.2 变更**（吸收参考架构 skill 层的工程规范，来源：68 个 skill / 493 个 SKILL.md 的实测结构）：
 > 新增 §13 Skill 层设计、§14 门禁（Gate）定义；§11 里程碑加"完成定义"列；§12 验收标准改为 checklist。
-> **产品定位、三档语义、证据四级、判定三态、20/80 边界均未改动** —— 那些是 ARTEX 缺的，不是它先进的。
+> **产品定位、三档语义、证据四级、判定三态、20/80 边界均未改动** —— 那些是参考架构缺的，不是它先进的。
 > 定位：**证据生产系统**，不是"AI 打洞工具"
 
 ---
@@ -200,6 +208,18 @@
 > **注意区分：不做“利用”，但做“开放式探索”。**
 > 探索空间与红队一致（一个目标、多角度、开放式），只是**终点不同**：
 > 红队打到拿到权限，我们打到证据齐全。
+
+### 4.3 首个可执行 Demo 纵切（v1.10 新增）
+
+首个可执行 Demo 不按 §4.1 功能清单验收，只验一条端到端纵切：
+
+1. 只输入 `base_url + scope`，不手工填接口路径；
+2. 从 HTML / 表单 / JS / robots / sitemap 自动发现 ≥10 个 endpoint 或参数；
+3. 选匿名未授权一类，对发现的接口自动生成 control / attack / truth；
+4. judge 产出 `confirmed / inconclusive`，每条绑定证据与覆盖账本；
+5. 报告可复现，且不把 `skipped / missing` 写成 `not_vuln`。
+
+实现与验收细则见 [`docs/PRD纵向Demo-v1.md`](docs/PRD纵向Demo-v1.md)。本地靶场实测：自动发现 17 个 endpoint，实测 8 个，control/attack 双证据，覆盖账本 9 个跳过项；现有 9 条只读规则保留为 `safe` 回归集。
 
 ---
 
@@ -313,7 +333,7 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 
 ### 5.6 判定三层管线（v0.4 新增）
 
-> **v1.8**：确定性判定的可执行规格见 [`docs/判定引擎规格.md`](docs/判定引擎规格.md)（15 条标准 → 策略 → 证据 → 三态；ARTEX 取舍表在同文档）；P0 的 control/attack/truth 步骤见 [`docs/P0探针规格.md`](docs/P0探针规格.md)。
+> **v1.8**：确定性判定的可执行规格见 [`docs/判定引擎规格.md`](docs/判定引擎规格.md)（15 条标准 → 策略 → 证据 → 三态；参考架构取舍表在同文档）；P0 的 control/attack/truth 步骤见 [`docs/P0探针规格.md`](docs/P0探针规格.md)。
 
 > **v0.3 的错误假设**：判定全交规则。实测证明 YAML 无法覆盖语义判断（回放验证：A1/A2 误判 5/81）。
 > **修正**：判定是三件事，难度不同，不该用同一个执行者。
@@ -391,7 +411,7 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 **不交人的**：PENDING 但属低价值信号（A0 候选、普通展示数据）→ LLM 判 + 人工**抽查 10%**。
 **这就是"部分开放"的可操作定义：不是所有不确定都交人。**
 
-> **v1.4 粒度修正**（回流自 `artex-人工干预.md`）：单条 `finding` 进入 `pending_arbitration` **不阻塞整个 `run` 继续执行**，其余接口与检查照常推进；**仅在 G4（出报告门禁）** 时检查是否存在高优先级未决仲裁（存在则阻断出最终报告）。同时记录 `paused_by`（`rule_conflict | llm_low_confidence | human_review | auto_threshold`），以区分“自动阈值触发”与“人工主动暂停”的恢复策略。
+> **v1.4 粒度修正**（回流自 `内部研究资料`）：单条 `finding` 进入 `pending_arbitration` **不阻塞整个 `run` 继续执行**，其余接口与检查照常推进；**仅在 G4（出报告门禁）** 时检查是否存在高优先级未决仲裁（存在则阻断出最终报告）。同时记录 `paused_by`（`rule_conflict | llm_low_confidence | human_review | auto_threshold`），以区分“自动阈值触发”与“人工主动暂停”的恢复策略。
 
 ### 仲裁优先级（决定人先看哪条）
 
@@ -558,9 +578,9 @@ class Interrupt:
 
 **没有这个字段，插话就是"感觉有用"**——说不清是帮了忙还是添了乱。
 
-#### 与 ARTEX 的差异
+#### 与参考架构的差异
 
-| 项 | ARTEX（RuoJi6 版） | 本项目 |
+| 项 | 参考架构 | 本项目 |
 |---|---|---|
 | 架构 | web 服务 + worker 池 | 单机单进程 + 顺序执行 |
 | 插话实现 | 独立 goroutine（池满也能插） | 检查点轮询（无池竞争问题） |
@@ -736,7 +756,7 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 
 ## 8. 数据模型（SQLite 统一收敛版）
 
-> **v1.4 收敛说明**：整合原 `PRD §8`（14 表）、v1.2 身份层（`account`/`probe`）与 ARTEX 探索图/判重设计——将原分散的 `surface_node`/`intent`/`finding` 节点状态合并入单表 `exploration_node` + `exploration_edge`，并补全 `finding_case` 判重与 `intercept_rule` 三态，全库以 **SQLite（Node `better-sqlite3`）** 为唯一落地目标。
+> **v1.4 收敛说明**：整合原 `PRD §8`（14 表）、v1.2 身份层（`account`/`probe`）与参考架构探索图/判重设计——将原分散的 `surface_node`/`intent`/`finding` 节点状态合并入单表 `exploration_node` + `exploration_edge`，并补全 `finding_case` 判重与 `intercept_rule` 三态，全库以 **SQLite（Node `better-sqlite3`）** 为唯一落地目标。
 >
 > - **Phase 1 必建（12 张）**：`project`、`asset`、`scope_rule`、`action_catalog`、`run`、`decision`、`account`、`probe`、`evidence`（含 `probe_id` / `session_role` / `step_index` / `position`）、`finding`（9 态）、`coverage`、`retest`
 > - **Phase 2 & 治理扩展（按需启用，14 张）**：`exploration_node`（7 类节点：`begin|goal|intent|fact|finding|hint|digest`）、`exploration_edge`（5 种边：`spawns|derived_from|yields|proves|covers`）、`finding_case` / `finding_case_member` / `finding_case_block`（根因归并 + 黑名单）、`finding_relation`、`chain`、`arbitration`、`intervention`、`intercept_rule`、`cleanup_pending`、`archive`、`llm_record`、`notification_channel`
@@ -1003,7 +1023,7 @@ agent_spec_audit(id, spec_id, spec_version, status[pass|warn|fail], findings,
 
 > **v1.5 工具边界**：`playwright` 只作为浏览器工具（CDP/截图/运行时抓包），不做桌面控制；命令执行走精选工具集 + 录制代理 + guard，不提供宿主裸 shell/PowerShell（详见 §15.19）。
 >
-> **关于 ARTEX 的能力（v1.7 澄清）**：ARTEX 本身**能写、能打穿**（Bash/Kali + 开放 intent + pentest/exploit 角色）；本产品限制的是**执行环境（sandbox 容器）和档位（R/P/W/D）**，不是 ARTEX 的能力。不要把“我们只证明”误读成“ARTEX 不能写”。
+> **关于参考架构的能力（v1.7 澄清）**：参考架构本身**能写、能打穿**（Bash/Kali + 开放 intent + pentest/exploit 角色）；本产品限制的是**执行环境（sandbox 容器）和档位（R/P/W/D）**，不是参考架构的能力。不要把“我们只证明”误读成“参考架构不能写”。
 >
 > **v1.8 技术栈决定（SSH 对远端实测）**：已选 **A：Node 20 + Fastify + TS + better-sqlite3 + Python 3.11**；仓库待补 `packages/api|web|shared`。`deploy/requirements.txt` 已移除 FastAPI/uvicorn/pydantic 残留。前端框架待定：现有设计是 Vue 3；若复用 DeepSeek 的 Web UI，必须以它的仓库/许可证为准（官方 UI 不一定开源，且可能不是 Vue）。**未补 `packages/` 前 Docker 构建仍会失败。**
 >
@@ -1067,7 +1087,7 @@ core/       Python：无状态 CLI，JSONL 输出
 | 其余全部 | ✗ | 确定性代码 |
 
 > **v0.4 关键区分：LLM 可以判"证据说明什么"（语义），不可以判"漏洞是否存在"（事实）。**
-> 后者必须由规则 + 证据链给出，否则回到 ARTEX 的不可复现。
+> 后者必须由规则 + 证据链给出，否则回到参考架构的不可复现。
 
 ---
 
@@ -1230,7 +1250,7 @@ core/       Python：无状态 CLI，JSONL 输出
 
 ## 13. Skill 层设计（v0.2 新增）
 
-> 结构模式来自对 ARTEX 68 个 skill / 493 个 SKILL.md 的实测观察。详见 `Skill编写规范.md`。
+> 结构模式来自对参考架构 68 个 skill / 493 个 SKILL.md 的实测观察。详见 `Skill编写规范.md`。
 
 ### 13.1 三层结构
 
@@ -1355,13 +1375,13 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
         AND (effect != write OR approval_token != null)
 ```
 
-**G3 必须默认 deny，且受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（ARTEX 的 `intercept_rules` 默认 `allow`，是反面教材）。同时，Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
+**G3 必须默认 deny，且受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（参考架构的 `intercept_rules` 默认 `allow`，是反面教材）。同时，Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
 
 ---
 
 ## 15. Agent 架构与记忆（v0.6 新增）
 
-> **这一节整体借鉴 ARTEX 的 AI 基础设施**（`norma/noa` 约 140 符号 + `norma/compaction` 20 个）。
+> **这一节整体借鉴参考架构的 AI 基础设施**（`norma/noa` 约 140 符号 + `norma/compaction` 20 个）。
 > 它这套是实战打磨出来的，比工具集值钱。
 > **但角色数量要砍**：它 11 个 agent，我们只要 3 个（见 §15.5）。
 
@@ -1390,13 +1410,13 @@ runs/<run_id>/
 
 | 节点 | 作用 | 我们的适配 |
 |---|---|---|
-| `sizing` | 计算每条消息/块大小 | 同 ARTEX |
+| `sizing` | 计算每条消息/块大小 | 同参考架构 |
 | `sync` | 同步块状态 | 同 |
 | **`nudge`** | **注入提示让模型自己压** | 同（核心） |
 | `prune` | 修剪已压块 | 同 |
-| `truncate` | 大输出截断 + 紧急兜底 | 合并 ARTEX 的 `hideCompressCalls` + `emergencyTruncate` |
+| `truncate` | 大输出截断 + 紧急兜底 | 合并参考架构的 `hideCompressCalls` + `emergencyTruncate` |
 
-**去掉 `hideCompressCalls`**：ARTEX 要隐藏压缩调用是因为它的压缩对用户透明；我们的 run 目录本来就给研发看，不需要隐藏。
+**去掉 `hideCompressCalls`**：参考架构要隐藏压缩调用是因为它的压缩对用户透明；我们的 run 目录本来就给研发看，不需要隐藏。
 
 ### 15.3 触发阈值（配置项）
 
@@ -1424,25 +1444,27 @@ memory:
 
 ### 15.5 Agent 角色与组件边界（v1.4 统一版）
 
+> **2026-12-12 原型口径修正**：对话作为工作台唯一主入口；orchestrator 通过白名单工具执行 `scan_target` / `stop_scan` / `get_run_status` / `list_findings` / `get_report` / `check_lab`，不设独立 `mainagent` 第二入口。工具与隔离见 [`docs/Agent运行时与工具.md`](docs/Agent运行时与工具.md)。设计角色仍是 `goals_init` / `planner` / `worker` + 确定性 `judge`。
+
 > **v1.5 修订**：角色形态调整为 **1 个常驻 `orchestrator`（人类接口 + 唯一状态写者）+ 临时子 agent（`scout` / `hunter` / `verifier` / `advisor` / `retro`，一次任务用完即弃）+ 确定性 `judge` 工具**。下表保留为能力对照，协作协议见 §15.19。
 
-> **v1.4 收敛**：统一此前 v0.6（3 角色）、v1.3（引用 `mainagent`）、`artex-挖洞逻辑全量.md`（4 角色）的口径分歧，最终确定为 **3 个轻量化 Agent 角色 + 1 个确定性工具 + 1 个工作台操舵接口**：
+> **v1.4 收敛**：统一此前 v0.6（3 角色）、v1.3（引用 `mainagent`）、`内部研究资料`（4 角色）的口径分歧，最终确定为 **3 个轻量化 Agent 角色 + 1 个确定性工具 + 1 个工作台操舵接口**：
 
 | 组件 | 形态 | 职责 | 为什么保留 / 不独立成 Agent |
 |---|---|---|---|
 | **goals_init** | 单轮 Agent（仅开局） | 将目标/配置拆成可核验 `goal` 与自包含、最小范围的 `constraints` | 避免模糊需求直接进探索；跑完即结束，不驻留 |
 | **planner** | 核心 Agent | 读探索图态势 → 排序候选 → 派发 4 类 `intent` → 判定停止 | 深度探索（Phase 2）的唯一决策大脑；态势放 user、约束放 system |
 | **worker** | 执行 Agent | 领单一 `intent` → 调工具/发探针 → 增量写回 `asset/fact/finding` | 唯一接触目标发包的执行者，受 G3 门禁与约束红线硬隔离 |
-| **judge** | **确定性工具（非 Agent）** | 硬排除 → 证据包 → LLM 语义分级 → 三态出口 | **替代 ARTEX 的 `verifier` agent**，可复现且省去每条 finding 一轮完整对话成本 |
+| **judge** | **确定性工具（非 Agent）** | 硬排除 → 证据包 → LLM 语义分级 → 三态出口 | **替代参考架构的 `verifier` agent**，可复现且省去每条 finding 一轮完整对话成本 |
 | **工作台操舵** | **人机 API/UI（非 Agent）** | 提供 `add_hint` / `add_intent` / `steer_work` / `set_goals` / `resume_task` / `set_constraints` | 吸收原 `mainagent` 的 6 种操舵能力直接进工作台，避免多对话入口割裂 |
 
-| ARTEX 有但我们砍掉的角色 | 理由 |
+| 参考架构有但我们砍掉的角色 | 理由 |
 |---|---|
 | `mainagent`（独立对话） | 六种操舵能力已吸收为工作台 API/UI，不再另设聊天总控 |
 | `verifier`（独立 Agent） | 改为工具化的 `judge`（规则 + 按需语义分级），不外包给自由对话 Agent |
 | `exploit` / `pentest` / `avevasion` / `kb_curator` / `auto` / `worker.intranet` | 终点在“证明即止”，不做打穿、免杀、内网与外部 KB |
 
-**核心区别：ARTEX 的 11 个角色是“黑盒专家团对话协作”，我们是“确定性工序 + 2 个核心循环角色（planner/worker）+ 工具化裁决”。**
+**核心区别：参考架构的 11 个角色是“黑盒专家团对话协作”，我们是“确定性工序 + 2 个核心循环角色（planner/worker）+ 工具化裁决”。**
 
 ### 15.6 状态机：run → stage → step
 
@@ -1525,12 +1547,12 @@ Context breakdown:
   total        200.0k / 200.0k  ⚠ 已满
 ```
 
-对应 ARTEX 的 `ComputeContextBreakdown` / `FormatBreakdown` / `FormatPanel`。
+对应参考架构的 `ComputeContextBreakdown` / `FormatBreakdown` / `FormatPanel`。
 **用途**：研发能看懂"为什么它开始压上下文了"。
 
-### 15.11 与 ARTEX 的差异
+### 15.11 与参考架构的差异
 
-| 维度 | ARTEX | 本项目 |
+| 维度 | 参考架构 | 本项目 |
 |---|---|---|
 | 压缩级别 | 3 级 | 默认 Tier 1 无损归档 + `memory` 长期记忆（Tier 2/3 可选） |
 | 管线节点 | 6 个 | 5 个（去掉 hide-compress） |
@@ -1615,7 +1637,7 @@ intent(
 
 **`kind` 只有四类：**
 
-| kind | 干什么 | 对应 ARTEX |
+| kind | 干什么 | 对应参考架构 |
 |---|---|---|
 | `verify` | 验证一个已有假设 | 同 |
 | `explore` | 探索一个未测面 | 同 |
@@ -1647,7 +1669,7 @@ def on_confirmed(finding, intent):
 
 #### 与红队的环节对照
 
-| 环节 | 红队 / ARTEX | 本项目 | 说明 |
+| 环节 | 红队 / 参考架构 | 本项目 | 说明 |
 |---|---|---|---|
 | 信息收集 | ✅ | ✅ | 抄 |
 | 漏洞发现 | ✅ | ✅ | 抄 |
@@ -1683,11 +1705,11 @@ def should_stop(state):
 
 **② 是最关键的一条。** 没有它，开放式探索会变成"永远再试一个参数"。
 
-每条停止都要记 `terminal_reason`，报告里告诉用户"为什么停、下一步可以做什么"（参考 ARTEX 的 `terminalreason.go`：每个原因配 label + hint）。
+每条停止都要记 `terminal_reason`，报告里告诉用户"为什么停、下一步可以做什么"（参考该架构的 `terminalreason.go`：每个原因配 label + hint）。
 
-### 15.17 与 ARTEX 的架构对照（抄哪、停哪）
+### 15.17 与参考架构的架构对照（抄哪、停哪）
 
-| 环节 | ARTEX 0.4.8 / RuoJi6 | 本项目 | 决定 |
+| 环节 | 参考实现 0.4.8 | 本项目 | 决定 |
 |---|---|---|---|
 | 探索图（intent→node→finding） | ✅ 双图 | ✅ 单图 | **抄结构** |
 | 候选排序 | ✅ | ✅ | **抄** |
@@ -1761,7 +1783,7 @@ ORDER BY id
 
 **每个原因配一句 hint** —— 报告里"为什么停、下一步怎么办"比"停了"有用得多。
 
-### 15.19 多 Agent 协作协议（v1.5 新增，落 ARTEX 的“主 agent 派活”形态）
+### 15.19 多 Agent 协作协议（v1.5 新增，落参考架构的“主 agent 派活”形态）
 
 > 形态：用户只和常驻 `orchestrator` 对话；`orchestrator` 设计任务、组装上下文、派给临时子 agent；子 agent 一次只做一个 intent，返回结构化结果后销毁。**没有常驻 worker，也没有常驻 verifier/advisor。**
 >
@@ -1846,7 +1868,8 @@ task:
 | 带外 | `oast` | 申请 token、轮询回连、列出命中 | 一次性 token；不访问内网 metadata |
 | Payload | `payload_search` | 按上下文/编码/信号/风险查 `payload_family` | 只回元数据，不回原文 |
 | Payload | `encode_decode` | URL / Base64 / Unicode / HTML / JSON 编解码 | 只做变换，不执行 |
-| 执行 | `script_sandbox` | 一次性 Python/JS 探针 | CPU/内存/超时/egress 白名单；工作目录隔离 |
+| 执行 | `bash` | 容器内通用命令：curl/python/管道/前后台任务 | 只在 L2/L3 容器；egress 强制走代理（网络层，不靠 env）；黑名单拦 §4.2 红线；2048 MiB/120s |
+| 执行 | `script_sandbox` | 一次性 Python/JS 探针 | 同上资源限额；工作目录 `/work` 隔离；脚本 + hash 入证据 |
 | 执行 | `external_tool` | 精选外部工具（nuclei/ffuf 等） | 只允许白名单；限速；录制代理 |
 | 身份 | `session` | 登录、Token 健康检查、Cookie jar、角色切换 | 每角色隔离；不混用会话 |
 | 业务逻辑 | `flow_state` | 记录/回放多步状态机（下单→支付→退款），检测状态跳跃/越权状态 | 只读或 W 档；不批量；每步留证据 |
@@ -1861,9 +1884,9 @@ task:
 | 协作 | `note_fact` / `ask_user` | 写事实 / 反问 / 建议 | `ask_user` 只允许四类问题，批量给 |
 | 输出 | `coverage` / `report` / `cleanup` | 覆盖账本、报告/复测脚本、W 档回滚 | 报告只写已确认；cleanup 按 ID |
 
-> **`judge` 不在这张表里**：它是确定性判定工具，不暴露给子 agent 直接调用；子 agent 只能提交候选，由 orchestrator 交 `judge` 出三态。工具不是越多越好：**P0** 先做 `http_request` / `browser` / `oast` / `diff` / `surface_query` / `evidence_write` / `judge`；**P1** 加 `session` / `script_sandbox` / `payload_search` / `http_repeater`；**P2** 加业务逻辑与 API 专用（`flow_state` / `graphql` / `websocket` / `sse` / `race_burst`）。
+> **`judge` 不在这张表里**：它是确定性判定工具，不暴露给子 agent 直接调用；子 agent 只能提交候选，由 orchestrator 交 `judge` 出三态。工具不是越多越好：**P0** 先做 `http_request` / `browser` / `oast` / `diff` / `surface_query` / `evidence_write` / `judge` / `bash` / `script_sandbox`；**P1** 加 `session` / `payload_search` / `http_repeater`；**P2** 加业务逻辑与 API 专用（`flow_state` / `graphql` / `websocket` / `sse` / `race_burst`）。
 
-**命令执行**：不提供宿主裸 shell/PowerShell；执行外部工具（nuclei/ffuf 等）走精选工具集 + 录制代理 + guard 拦截 + 资源限制。Windows 上优先 WSL/Kali/容器，宿主只跑主程序。
+**命令执行（v1.11 放宽，先宽后紧）**：宿主零 shell/PowerShell；目标侧命令执行只在 L2/L3 沙箱容器内——通用 bash + `script_sandbox`，出站由容器网络层强制走 egress 代理（录制证据），档位约束在出口执行（R/P 只放行读方法）；黑名单只拦 §4.2 红线（反弹 shell/隧道/webshell/凭据/内网横向），后续按实测噪音再收窄。外部工具（nuclei/ffuf 等）白名单管理、argv 直传（禁止 `shell=True`）+ 版本/sha256 校验。Windows 宿主优先 WSL/Kali/容器，宿主只跑主程序。
 
 #### 拒答与模型池
 
@@ -2061,7 +2084,7 @@ orchestrator 发现能力缺口
 
 **写回**：worker 通过受控 writeback 工具（append-only，带 `intent_id`）写 fact/asset/finding；orchestrator 负责合并/去重/状态机；最终结果走 `output_schema`。
 
-> ARTEX 的 `ToolResolve` + DB 配置 prompt/工具绑定是底座；我们加的是 spec 治理：权限收窄、审批、冒烟、版本、指标退役。
+ > 参考架构的 `ToolResolve` + DB 配置 prompt/工具绑定是底座；我们加的是 spec 治理：权限收窄、审批、冒烟、版本、指标退役。
 
 ### 15.23 记忆 Wiki 与检索（v1.8 新增：Markdown + YAML，无向量）
 
@@ -2108,7 +2131,7 @@ run → retrospective → lesson candidate
 - 老化：recall 注入带 `(point-in-time note, not live state)`。
 - 用户可 pin/删除；指标下降或过期 → `deprecated`。
 
-**压缩直接采用 ARTEX noa**：
+**压缩直接采用参考架构的增量压缩规则**：
 
 - 一次只压**最低 tier**，高层块保持活跃，不混压；
 - **Tier 3 是查找索引，不是知识库**，只留精确值和一句话事实；
@@ -2357,9 +2380,9 @@ notification_channel(
 
 ---
 
-## 附录 A：从 ARTEX 提取的可复用资产
+## 附录 A：从参考架构提取的可复用资产
 
-> 来源：`ARTEX-0.4.8-linux-x64`（Go 1.27，静态链接）。静态拆解，未执行。
+> 来源：`参考实现 0.4.8`（Go 1.27，静态链接）。静态拆解，未执行。
 > 以下为**规格级**提取，不含代码。
 
 ### A.1 规模基线（用于校准工作量，不作为目标）
@@ -2379,7 +2402,7 @@ notification_channel(
 
 ### A.2 包结构与取舍
 
-| ARTEX 包 | 文件数 | 取舍 | 说明 |
+| 参考架构包 | 文件数 | 取舍 | 说明 |
 |---|---|---|---|
 | `server` | 142 | **不抄** | 围绕 agent 编排，80% 不可复用 |
 | `db` | 76 | 借 schema 思路 | 表太多，需收敛 |
@@ -2421,7 +2444,7 @@ notification_channel(
 | 留（6） | 用途 |
 |---|---|
 | httpx | 批量探测 + 指纹 |
-| nuclei | 模板检查（只跑自写 + 精选官方 2–3k） |
+| nuclei | 模板检查（只跑自写 + 官方精选：候选池 3,205 条 → 默认执行集约 800 条） |
 | trivy / osv-scanner | 依赖 CVE |
 | playwright | 渲染 + 登录态 + 双账号差分 |
 | ffuf | 目录/API 路径枚举（小字典） |
@@ -2518,9 +2541,9 @@ constraints:
 
 ---
 
-## 附录 D：与 ARTEX 的差异对照
+## 附录 D：与参考架构的差异对照
 
-| 维度 | ARTEX 0.4.8 | 本项目 |
+| 维度 | 参考实现 0.4.8 | 本项目 |
 |---|---|---|
 | 目标 | 打穿 | 证明存在 |
 | 判定 | LLM 现场判断 | 规则引擎 |
@@ -2541,7 +2564,7 @@ constraints:
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v0.1 | — | 初版：定位 / 三条流水线 / 三档 / 证据四级 / 14 张表 / 里程碑 / 验收 |
-| v0.2 | — | 吸收 ARTEX skill 层工程规范：三层结构、决策链写法、上下文纪律、完成定义、四个门禁 |
+| v0.2 | — | 吸收参考架构 skill 层工程规范：三层结构、决策链写法、上下文纪律、完成定义、四个门禁 |
 | v0.3 | — | 引入双 profile：§5.5 Profile（selfcheck/bounty）、§6.5 可提交性评分、§6.6 提交稿生成；北极星改双指标；表加 profile/submittable/dup_risk/cvss；风险加"误报毁信誉""越权使用" |
 | v0.4 | — | **判定管线分层**：新增 §5.6（规则硬排除/代码证据包/LLM 语义分级）；§9 由 20/80 改三层分工；§12.6 加分层正确率验收；规则定位由"判定全部"改为"硬排除器 + LLM 输入契约"。原则不变：LLM 不判漏洞存在性 |
 | v0.5 | — | **补第四层人工仲裁**：新增 §5.7（五条触发 + priority 公式 + 决策包 + 四种裁决回流 + 通道/裁决权分级）；§9 改四层；§8 加 `arbitration` 表；§12.7 加仲裁验收；§10 加队列积压/仲裁缺位两条风险 |
@@ -2550,12 +2573,14 @@ constraints:
 | v0.8 | — | **TS + Python 双栈**：§9 改为 Node 管状态（Fastify+TS）+ Python 管计算（无状态 CLI+JSONL）；三条架构红线；端口 8000→5090；deploy 改双 runtime 多阶段构建 |
 | v0.9 | — | **执行中干预（插话）**：新增 §5.8（三步机制 / 软硬两级中断 / 七条状态检查 / 消息四约束 / intervention 表含 effect 回填）；§8 加 intervention 表；与 §5.7 仲裁明确区分（指挥 vs 裁判） |
 | v1.0 | — | **探索架构**：§4.1 加 W4、§4.2 改为"不做利用与后渗透"；§15.13 探索循环（候选四来源 + expected_value）、§15.14 intent 四类、§15.15 证明即止（分界线在验证之后）、§15.16 停止条件六条、§15.17 抄哪停哪对照；§8 加 intent 表 |
-| v1.1 | — | **越权检测引擎**：§5.1 三档改四档（R/P/W/D，W 需声明回滚）；§5.1.1 约束强度按 profile 放开（bounty 下 W 免审 / 替换 30 次 / 枚举 20 个 / rps 30）；配套 `internal/越权检测引擎设计.md` |
+| v1.1 | — | **越权检测引擎**：§5.1 三档改四档（R/P/W/D，W 需声明回滚）；§5.1.1 约束强度按 profile 放开（bounty 下 W 免审 / 替换 30 次 / 枚举 20 个 / rps 30）；配套内部研究《越权检测引擎设计》 |
 | v1.2 | — | **身份层数据模型**：§8 新增 `account`（账号池含 profile 标识画像）+ `probe`（探测单元绑多请求对照），`evidence` 加 probe_id/session_role/step_index 三列；表数 14→16（本 PRD 口径 23）。起因：schema 零身份相关，越权判定拿不到对照组数据 |
 | v1.3 | — | **唤醒与通知**：新增 §15.18 唤醒机制（六条件 + 水位线）；新增 §16.8 通知（六渠道 + realtime/digest）；取消 `sidequestion` |
-| v1.4 | — | **设计收口与一致性对齐**：将“8 小时 × 3 天”修正为「5–30 分钟快检 + 1–4 小时可续跑深度探索」；打通 Phase 1（确定性扫盘）+ Phase 2（探索图补漏）主流程；统一 3 角色 + `judge` 工具 + 工作台操舵；统一 Fastify+TS+Python+SQLite 技术栈与 `R/P/W/D` 四档；补齐 Token 健康检查、W 档回滚兜底、`finding_case` 判重，并回流 `docs/internal/` 对仲裁与约束注入的修正 |
+| v1.4 | — | **设计收口与一致性对齐**：将“8 小时 × 3 天”修正为「5–30 分钟快检 + 1–4 小时可续跑深度探索」；打通 Phase 1（确定性扫盘）+ Phase 2（探索图补漏）主流程；统一 3 角色 + `judge` 工具 + 工作台操舵；统一 Fastify+TS+Python+SQLite 技术栈与 `R/P/W/D` 四档；补齐 Token 健康检查、W 档回滚兜底、`finding_case` 判重，并回流内部研究资料对仲裁与约束注入的修正 |
 | v1.5 | 2026-12-10 | **自测红队档 + 多 Agent 协作**：§5.10 新增 `intensity`（safe/standard/redteam，URL+scope 可启动）；§15.19 新增临时子 agent 协议（orchestrator 常驻、子 agent 用完即弃、任务包/output_schema、并发预算、工具沙箱、拒答与模型池）；§8 增 `agent_run`/`payload_family`/`agent_message` 三表（26→29）；§12.8 加红队档验收；§10 加模型拒答风险；§9 补浏览器/命令边界 |
 | v1.6 | 2026-12-10 | **复盘与成长**：新增 §15.20（run/target/global 三层 scope、candidate→validated→applied→retired 生命周期、规则/证明标准/prompt/模型路由的应用动作、防学歪）；§8 增 `retrospective`/`lesson`/`lesson_action` 三表（29→32）；§9 加 Phase 4；§12.9 加验收；§10 加“经验学歪/记忆污染”风险；`agent_run.profile` 增加 `retro` |
-| v1.7 | 2026-12-10 | **对抗式复核（critic）**：新增 §15.21（结果节点触发、只读、成功挑缺陷/失败给方向、材料性反驳阻断 confirmed、用户决定是否转发、与 critic 讨论）；§15.19 加 `critic` 角色；§8 增 `critique` 表（32→33）与 `agent_run.profile=critic`；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清 ARTEX 能写/能打穿，限制的是本产品执行环境 |
+| v1.7 | 2026-12-10 | **对抗式复核（critic）**：新增 §15.21（结果节点触发、只读、成功挑缺陷/失败给方向、材料性反驳阻断 confirmed、用户决定是否转发、与 critic 讨论）；§15.19 加 `critic` 角色；§8 增 `critique` 表（32→33）与 `agent_run.profile=critic`；§12.10 加验收；§10 加 critic 噪音/瓶颈风险；§9 澄清参考架构能写/能打穿，限制的是本产品执行环境 |
 | v1.8 | 2026-12-10 | **固定+自定义子 Agent、记忆 Wiki**：新增 §15.22（base profile + agent_spec、工具交集、tier 上限、output_schema、冒烟/审批/TTL）与 §15.23（Markdown+YAML wiki、FTS5/BM25、无 RAG/向量、global 晋升、noa 压缩）；§8 增 `agent_spec`/`memory_doc` 两表（33→35）与 `agent_run.spec_id/spec_version`；§12.11/12.12 加验收；§10 加自定义 agent 越权风险；§9 定技术栈 A（Fastify+TS），清理 requirements 的 FastAPI/uvicorn 残留，补 DeepSeek 接入与第三方复用边界 |
 | v1.9 | 2026-12-10 | **ECC + dsh-purge 工程机制吸收（机制全抄、内容筛选）**：新增 §15.24（ECC：skill 渐进加载/库存审计、instinct 成长、session hooks、AgentShield、contexts/rules 分层、multi-agent DAG；purge：能力预检、并发槽、角色头、claimed→observed、residual_unknown、资产图谱、锚点门、静默增量汇报、会话靶标绑定）；§13.6 技能加载/库存/退役；§15.19 开工预检/slot/claim 升级；§15.20 instinct 字段与 promote/prune/evolve；§15.22 AgentShield 式 spec 审计；§8 增 `capability_check`/`agent_slot`/`evidence_claim`/`residual_unknown`/`asset_segment`/`asset_fact`/`skill_catalog`/`agent_spec_audit` 八表（35→43），`asset`/`agent_message`/`lesson` 补列；明确不抄宿主破甲、webshell/隧道/横向、25 条演练计分 |
+| v1.10 | 2026-12-12 | **首个可执行 Demo 纵切**：新增 §4.3，明确只给 `base_url + scope` 的 5 条纵切验收（自动建面 ≥10、匿名 control/attack/truth、三态绑定证据、覆盖账本不把 skipped 写成 not_vuln）；配套 `docs/PRD纵向Demo-v1.md`；本地靶场实测 17 个 endpoint / 实测 8 个，9 条只读规则保留为回归集 |
+| v1.11 | 2026-12-14 | **口径修正**：§15.19 命令执行放宽为"宿主零 shell、容器内先宽后紧"（通用 bash + script_sandbox 进 P0、出口拦写、黑名单只拦 §4.2 红线，nuclei/ffuf 进 P0）；附录 A.5 nuclei 模板口径统一为 14,057 → 3,205 候选池 → 约 800 执行集；沙箱规格同步（§5 重写、§8.1 子 agent 会话隔离口径） |
