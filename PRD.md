@@ -1,6 +1,12 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.11 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+> 版本 v1.12 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+>
+> **v1.12 变更**（吸收 dsh-pentester 格式，2026-12-15）：
+> 1. **§15.19 黑板格式**：append-only 黑板四类条目（Goal `G#` / Intent `I#` / Fact `F#` / Hint `H#`）——Intent 单 owner CAS 锁 + DAG 防环 + 租约；Fact 三层（L0 标题 / L1 摘要 / L2 文件证据）+ 冲突自动暂停下游；确定性 Watchdog + `maxIntents/maxWakeups` 预算熔断；未覆盖资产孤岛投影。
+> 2. **§6.4 输出**：报告两态（草稿 `DRAFT` → 人工批量确认 → 正式只交付 `confirmed`）+ 多步 HTTP 证据链折叠与证据截图（F4.6/F4.7）。
+> 3. **§14 G3**：`intercept_rule` 增加试跑器（预演命中不产生副作用）与命中统计；子 agent `ask` 审批自动上浮父会话/工作台。
+> 4. 前端参考素材落盘：`reference/dsh-pentester/`（截图 + 说明，供工作台可视化设计参考，不进规格）。
 >
 > **v1.11 变更**（口径修正，2026-12-14）：
 > 1. **命令执行放宽（§15.19 工具面）**：宿主零 shell 不变，容器内改为"先宽后紧"——通用 `bash` + `script_sandbox`（均提到 P0），出站由容器网络层强制走 egress 代理，档位约束在出口（R/P 只放行读方法），黑名单只拦 §4.2 红线；nuclei/ffuf 进 P0 执行集。配套 `docs/执行沙箱与工具网关规格.md` §5 重写、新增 §8.1（子 agent 会话隔离，容器按 run/档位不按 agent）。
@@ -634,7 +640,7 @@ class Interrupt:
 - OAST 用一次性 token，只验证回连，不访问内网 metadata。
 - 支持 kill switch，随时叫停并保留已产出证据。
 
-**覆盖账本（核心产出）：** 每个接口必须写清 `tested / skipped / reason`。只给 URL 时，身份相关项标 `skipped: missing_identity`，不得把“没测”写成 `not_vuln`。
+**覆盖账本（核心产出）：** 每个接口必须写清 `tested / skipped / reason`。只给 URL 时，身份相关项标 `skipped: missing_identity`，不得把“没测”写成 `not_vuln`。**未覆盖孤岛投影（v1.12）**：从探索图读时投影出“有资产、无 probe/fact 覆盖”的孤岛清单，直接驱动下一 wave 与账本的 `missing` 项。
 
 **授权与审批分离：**
 
@@ -697,6 +703,8 @@ class Interrupt:
 | F4.3 | 覆盖率账本 | "应测 N 项 / 已测 M 项 / 缺 K 项（列名）" |
 | F4.4 | 复测脚本 | 每条 finding 一个可重放脚本 |
 | F4.5 | run 目录 | `runs/<run_id>/`，git 可管理 |
+| F4.6 | 报告两态（v1.12） | 草稿 `DRAFT`（可含 reviewed/inconclusive 标注）→ 人工批量确认 → 正式交付（正式只收 `confirmed`）；Critical 未修走门禁阻断 |
+| F4.7 | 多步证据链（v1.12） | 报告内 Burp 风格多步 HTTP 链折叠（请求/响应原文 + 逐步说明），可一键生成证据截图（关键行高亮） |
 
 ### 6.5 可提交性评分（v0.3 新增，仅 bounty）
 
@@ -1377,6 +1385,8 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
 
 **G3 必须默认 deny，且受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（参考架构的 `intercept_rules` 默认 `allow`，是反面教材）。同时，Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
 
+**拦截规则试跑器与命中统计（v1.12，吸收 dsh-pentester）**：`intercept_rule` 除三态执行外，提供**试跑器**（输入一条拟执行的 `tool_name` + `tool_input`，预演命中哪条规则、结果 `allow/ask/deny`，不产生副作用）与**命中统计**（按规则/按 run 计数，进工作台规则面板）。子 agent 触发的 `ask` 审批自动上浮到父会话/工作台，不挂起子会话等人。
+
 ---
 
 ## 15. Agent 架构与记忆（v0.6 新增）
@@ -1833,6 +1843,20 @@ task:
 ```
 
 子 agent 只返回 `output_schema` 规定的内容，不直接写库；`orchestrator` 校验后合并。任务包必须含 `context_pack`，否则子 agent 会重复探索。`role` 必须是当前 stage 允许的 profile 或已审计 active 的 `agent_spec`；子 agent 返回的 `claims` 默认是 `claimed`，必须由 orchestrator 用 DB/工具/请求重放验证后才能升级为 `observed` 并写 finding。
+
+#### 黑板格式（v1.12，吸收 dsh-pentester）
+
+探索图按 append-only 黑板落盘（WAL，可重放），四类条目替代群聊广播（长任务省 token）：
+
+| 条目 | 内容 | 约定 |
+|---|---|---|
+| Goal `G#` | 自测目标与范围（run 目标 + scope 摘要） | 只在开局与改目标时写 |
+| Intent `I#` | 派发单元（= 四类 `intent.kind`：verify/explore/chain/retest） | **单 owner CAS 锁防撞单**（`agent_slot` 之外的第二道）；DAG 引用防环；带 lease 与预算 |
+| Fact `F#` | 事实条目：**L0 标题 / L1 摘要 / L2 文件证据** | 冲突时**自动暂停依赖它的下游 intent**，由 orchestrator 裁决；`claimed` 不得直接标 L2 |
+| Hint `H#` | 操作员实时引导（= 插话/工作台操舵） | 立即送达，不防抖 |
+
+- 世界图以 `assets.jsonl` / `findings.jsonl` 为唯一权威源；黑板只记探索过程，读时按锚点投影；**未覆盖资产孤岛**（有资产、无 fact/probe 覆盖）投影进覆盖账本与下一 wave（§5.10）。
+- Watchdog 为确定性状态机（无 LLM 调用）：依赖解阻唤醒、租约心跳、崩溃回收、防抖唤醒，及 `maxIntents` / `maxWakeups` 预算熔断（= §15.16 停止条件的实现形态）。
 
 #### 开工前能力预检（v1.9）
 
@@ -2584,3 +2608,4 @@ constraints:
 | v1.9 | 2026-12-10 | **ECC + dsh-purge 工程机制吸收（机制全抄、内容筛选）**：新增 §15.24（ECC：skill 渐进加载/库存审计、instinct 成长、session hooks、AgentShield、contexts/rules 分层、multi-agent DAG；purge：能力预检、并发槽、角色头、claimed→observed、residual_unknown、资产图谱、锚点门、静默增量汇报、会话靶标绑定）；§13.6 技能加载/库存/退役；§15.19 开工预检/slot/claim 升级；§15.20 instinct 字段与 promote/prune/evolve；§15.22 AgentShield 式 spec 审计；§8 增 `capability_check`/`agent_slot`/`evidence_claim`/`residual_unknown`/`asset_segment`/`asset_fact`/`skill_catalog`/`agent_spec_audit` 八表（35→43），`asset`/`agent_message`/`lesson` 补列；明确不抄宿主破甲、webshell/隧道/横向、25 条演练计分 |
 | v1.10 | 2026-12-12 | **首个可执行 Demo 纵切**：新增 §4.3，明确只给 `base_url + scope` 的 5 条纵切验收（自动建面 ≥10、匿名 control/attack/truth、三态绑定证据、覆盖账本不把 skipped 写成 not_vuln）；配套 `docs/PRD纵向Demo-v1.md`；本地靶场实测 17 个 endpoint / 实测 8 个，9 条只读规则保留为回归集 |
 | v1.11 | 2026-12-14 | **口径修正**：§15.19 命令执行放宽为"宿主零 shell、容器内先宽后紧"（通用 bash + script_sandbox 进 P0、出口拦写、黑名单只拦 §4.2 红线，nuclei/ffuf 进 P0）；附录 A.5 nuclei 模板口径统一为 14,057 → 3,205 候选池 → 约 800 执行集；沙箱规格同步（§5 重写、§8.1 子 agent 会话隔离口径） |
+| v1.12 | 2026-12-15 | **吸收 dsh-pentester 格式**：§15.19 黑板格式（append-only 四类条目、Intent 单 owner CAS + DAG 防环 + 租约、Fact L0/L1/L2 分层 + 冲突暂停下游、Watchdog 预算熔断）；§5.10 未覆盖孤岛投影；§6.4 报告两态（DRAFT→正式）+ 多步 HTTP 证据链/证据截图；§14 G3 拦截规则试跑器 + 命中统计 + 审批上浮；前端参考素材落盘 `reference/dsh-pentester/` |
