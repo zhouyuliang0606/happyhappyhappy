@@ -6,7 +6,7 @@
 
 自测 + 红队 + 复盘成长 · 每条结论可复现 · 只证明不利用
 
-![status](https://img.shields.io/badge/status-design%20v1.12-blue?style=flat-square)
+![status](https://img.shields.io/badge/status-design%20v1.13-blue?style=flat-square)
 ![core](https://img.shields.io/badge/core-Python%20demo-success?style=flat-square)
 ![stack](https://img.shields.io/badge/stack-TypeScript%20%2B%20Python-3178c6?style=flat-square)
 ![deploy](https://img.shields.io/badge/deploy-docker%20compose%20(planned)-2496ed?style=flat-square)
@@ -72,13 +72,15 @@ scripts\start-desktop.bat
 | **判不了就说判不了** | 三态输出，`inconclusive` 是合法结论，不允许硬判 |
 | **越权零容忍** | 目标白名单 + 授权凭证 + 档位 + 审批 + 快照，五道闸 |
 
+> **v1.13 闸门分两轴**：行为安全轴 = **越权五道闸**（挂 G3，默认 deny）；结论可信轴 = **可复现闸**（挂 judge 出口 / finding 跃迁 / G4，默认降级）。confirmed 前同条件重复复现 2–3 次且全一致（默认 3；确定性只读 2），任一不一致自动降级 `inconclusive`；模型可提判断提案，但最终定性权归确定性验证闸与人工。详见 PRD §14 / §5.6。
+
 ---
 
 ## 当前状态
 
 | 部分 | 状态 |
 |---|---|
-| 设计 | PRD **v1.12** + `schema.sql` **43 表** + `docs/证明标准-v1.md` v1.1-draft |
+| 设计 | PRD **v1.13** + `schema.sql` **43 表** + `docs/证明标准-v1.md` v1.1-draft |
 | Python core | **可运行**：采集 / 基线 / 9 条规则 / 证据 / 报告 / 断点续跑 / JSONL 事件；新增**纵向模式**（首页/链接/表单/JS/robots/sitemap → 匿名 control/attack → 覆盖账本） |
 | 全栈原型 | **可运行**：Fastify + SQLite + 对话式 Agent 工作台；计划卡、建面/探测卡、事件驱动执行图、证据弹层、覆盖账本、报告、停止 |
 | Agent 运行时 | **可运行**：对话 + 6 个白名单工具 + 规则 fallback；已用本机 Magpie（OpenAI 兼容）实测 tool-calling |

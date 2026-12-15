@@ -1,6 +1,14 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.12 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+> 版本 v1.13 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+>
+> **v1.13 变更**（双轴闸门 + 先判后验 + 复现闸，2026-12-15）：
+> 1. **§14 两道硬边界**：行为安全轴「越权五道闸」（目标白名单 / 授权凭证 / 档位 / 审批 / 快照，从 README 收编入 PRD，挂 G3）＋ 结论可信轴「可复现闸」（无证不判 / 分级匹配 / 重复复现 / 没测≠安全 / 同输入同输出）；G4 出门升级为"过可复现闸"；新增闸门动作三档（阻断 / 降级 / 仅记录）与 fail-closed（行为轴）/ fail-soft（结论轴）总则；术语统一（门禁=流程位置、闸=横切不变式、发布门禁=CI 阻断）。
+> 2. **§5.6 先判后验口径**：模型可提出结论提案（`claimed / candidate + why + evidence_refs`，可发散），但不拥有最终定性权；最终三态由固定验证闸（对照 / 归一化 / 重复复现 / 取数上限）与人工仲裁 / critic 给出；原四层判定收编为"模型提案 → 固定验证闸 → 人工例外 → 出口复现闸"。
+> 3. **§5.3 结论级重复复现（硬规则）**：confirmed 前同条件重放 2–3 次全一致（默认 3；确定性只读类 2；时序 / 限流 / 盲注类必须 3）；任一不一致 → 自动降级 inconclusive；W/D 档不自动重复（回滚校验 + 人工）；预算耗尽不硬判 confirmed。
+> 4. **§15.25 复测会话与交接包**：吸收 artex `finding_retests` 模式（独立复测会话、最小 PoC、reproduced / fixed / inconclusive、唯一活动索引、版本化输入快照不补造旧输入）；报告后将交接包（report + 脱敏证据 + 复测脚本 + 覆盖账本）交给被测项目开发方 / 其 Coding Agent 接着修、接着验（Coding Agent 不是 preflight 组件）；否定结论证据门槛。
+> 5. **§15.21 critic 定位为报告前自动复检**（confirmed 候选默认过 critic：模型提案类 / 高危 / 高价值强制，低价值按需 / 抽样；只读、无网络、不做重放）；**§6.4 F4.8 交接包**；**§6.1 F1.4 指纹三用**（对照 / 检查与载荷选择 / 新颖度；E4 仅 candidate，缺失降级不阻断）；§8 `retest` 扩列；§7 NFR 更新 LLM 允许清单与固化口径；artex 三条工程边界补入（黑名单解码后匹配 / 审批快照不完整强制转人工 / 审批仲裁旁路只读）。
+> 6. **G1 分档定稿（§14.2 / §5.5）**：只有 scope / 授权类缺失拒绝启动（无目标 URL、scope 台账缺失或过期；bounty 缺授权凭证）；OpenAPI、测试账号、标识画像都是可选增强——缺了降级 + 记账（身份相关标 `skipped: missing_identity`），不阻断；只给 URL + scope 也能启动（无论 profile / intensity）。
 >
 > **v1.12 变更**（吸收 dsh-pentester 格式，2026-12-15）：
 > 1. **§15.19 黑板格式**：append-only 黑板四类条目（Goal `G#` / Intent `I#` / Fact `F#` / Hint `H#`）——Intent 单 owner CAS 锁 + DAG 防环 + 租约；Fact 三层（L0 标题 / L1 摘要 / L2 文件证据）+ 冲突自动暂停下游；确定性 Watchdog + `maxIntents/maxWakeups` 预算熔断；未覆盖资产孤岛投影。
@@ -124,7 +132,7 @@
 
 ### 1.1 一句话
 
-输入一个 URL、一份 OpenAPI、两个测试账号，输出**每一条都能复现、能定级、能复测**的漏洞报告，并回答"这次发布我到底验了什么、没验什么"。
+输入一个 URL（最小只需 URL + scope；OpenAPI 与测试账号是可选增强），输出**每一条都能复现、能定级、能复测**的漏洞报告，并回答"这次发布我到底验了什么、没验什么"。
 
 ### 1.2 它是什么
 
@@ -290,12 +298,20 @@ write_op:
 ### 5.3 判定结果三态
 
 ```
-confirmed     → 进报告、进门禁
+confirmed     → 进报告、进门禁（先过结论级重复复现 + critic 复检）
 inconclusive  → 进人工队列，不计数、不门禁
 not_vuln      → 不记录（或仅统计用）
 ```
 
 **规则判不了的一律 inconclusive，禁止硬判。**
+
+**结论级重复复现（v1.13 硬规则，可复现闸）：**
+
+- confirmed 前必须同条件重放 2–3 次且**全一致**（2/2 或 3/3）；任一次不一致 → 自动降级 `inconclusive`（`reason: not_reproducible | flaky`），**不删证据、不硬判**；"一次成功"不算数、"一次失败"也不算数。
+- 分档：默认 **3 次**；确定性只读类可 **2 次**；时序 / 限流 / 盲注类**必须 3 次**（与 E3 "3/3 次一致延迟"一致）。
+- **W / D 档例外**：写操作不能重复写（有副作用）→ 不自动重复，走"回滚校验 + 单次证据 + 人工仲裁"，标 `replay_mode=none_write`。
+- 预算耗尽时不得硬判 confirmed，标 `inconclusive(reason: budget)`；复现记录（次数 / 每次请求响应指纹 / 一致性）落 `retest`（见 §8）。
+- 对照也要重复：噪声基线、双盲对照按同样次数重复；比较前归一化（抹数字 / 空白 / 时间戳 / token），防动态页误报。
 
 ### 5.4 finding 状态机
 
@@ -324,7 +340,7 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 |---|---|---|
 | 默认档位 | R + P（W 需审批） | R + P + W（**D 需审批，禁止无授权写入**） |
 | 速率上限 | 默认 10 rps | 默认 5 rps（按目标风控可放开至 30 rps，受熔断约束） |
-| 需要测试账号 | **必须**（否则越权类全废） | 可选（没有就跳过 IDOR） |
+| 测试账号 | **可选增强**（有账号才跑身份矩阵 / 越权类；没有则相关项标 `skipped: missing_identity`，不得写成 `not_vuln`——v1.13 起不阻断启动） | 可选（没有就跳过 IDOR） |
 | 规则执行策略 | **全跑**（覆盖率账本要对账） | 按 ROI 排序，跑 Top 30 |
 | 噪音阈值 | confirmed 即出 | confirmed **且** submittable ≥ 60 |
 | 去重粒度 | 同轮合并 | **跨轮 + 跨目标**归一 |
@@ -337,7 +353,28 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 >
 > **v1.5**：`profile` 管“为谁跑”（selfcheck/bounty），`intensity` 管“跑多深”（safe/standard/redteam），两者正交，见 §5.10。
 
-### 5.6 判定三层管线（v0.4 新增）
+### 5.6 判定三层管线（v0.4 新增；v1.13 先判后验口径）
+
+> **v1.13「先判后验」**：把判定拆成 **模型提案层 → 固定验证闸 → 人工 / critic 例外 → 出口复现闸**。模型可以判（越权等语义命题），但输出一律是 `claimed / candidate + why + evidence_refs`（可发散：候选、假设、intent、关系边、替代解释）；**最终定性权（confirmed / inconclusive / not_vuln）由确定性验证闸与人工仲裁 / critic 给出**——模型提结论，闸门定性。下面的硬排除 / 证据包 / 语义分级 / 人工仲裁四层收编为这套口径的展开。
+
+**先判后验链路（v1.13）：**
+
+```
+① 模型提案层（发散，产物一律 claimed / candidate）
+   语义判断：越权？业务数据还是展示数据？机制缺陷是否成立？
+   输出：结论提案（confirmed 建议 / not_vuln 建议 / inconclusive）+ why + evidence_refs + 置信度自评（只用于排序）
+        ↓
+② 固定验证闸（收敛，确定性，事先写死）
+   证明标准逐条核：证据存在且 hash 匹配 / 对照成立（control·attack·truth、噪声基线、身份矩阵 + 标识画像）/
+   归一化比较 / 重复复现 2–3 次全一致（§5.3）/ 取数上限 / 指纹仅作对照与选择（E4 不得单独确认）
+   → 通过 = confirmed；明确反证 = not_vuln；不够 / 矛盾 = inconclusive + 原因
+        ↓
+③ 例外层：高代价 × 高不确定 → 人工仲裁（§5.7）；confirmed 候选 → critic 只读对抗复核（§15.21）
+        ↓
+④ 出口复现闸（§14 G4）：复核复现记录 + 未决仲裁阻塞 + 覆盖账本；复现不了自动降级
+```
+
+越权类的固定验证闸不写"每接口的判定函数"，写**重放策略**：同一请求换身份重放（匿名 / A 读自己正样本 / A 读 B / B 读自己真值）+ 真值比对（见 `docs/internal/越权检测引擎设计.md`）。
 
 > **v1.8**：确定性判定的可执行规格见 [`docs/判定引擎规格.md`](docs/判定引擎规格.md)（15 条标准 → 策略 → 证据 → 三态；参考架构取舍表在同文档）；P0 的 control/attack/truth 步骤见 [`docs/P0探针规格.md`](docs/P0探针规格.md)。
 
@@ -377,11 +414,11 @@ candidate → verified → (fixed | risk_accepted | false_positive)
 | 规则要覆盖所有情况 | 规则只覆盖**可枚举的否定条件** |
 | 规则库越全越好 | 规则库只需把 70% 的量判死，剩下的**结构化后交给 LLM** |
 
-### LLM 判定的三条硬约束
+### LLM 判定 / 提案的三条硬约束（v1.13 口径）
 
-1. **只判语义，不判事实**：可以判"这是业务数据"，不可以判"这里存在越权"
-2. **必须给 `why` + `evidence_fields`**：没有理由的分级直接丢弃
-3. **判定结果落库后固化**：同一 finding 不再重复判（可复现性靠固化，不靠模型稳定）
+1. **只判语义，不判事实**：可以提出"这是业务数据 / 这里疑似越权"的语义判断提案，不可以直接定性"这里存在漏洞"——产物一律 `claimed / candidate`，定性权归固定验证闸与人工
+2. **必须给 `why` + `evidence_fields`**：没有理由的分级 / 提案直接丢弃（无证据不判）；越界（无 why / 无 `evidence_refs` / 越界定性）不重试，直接拒收进人工队列
+3. **结果落库后固化**：同一 finding 不再重复判；落库冻结"输入快照 + 指纹 + 模型 / prompt / 规则版本"，版本升级不追改旧快照、不用当前数据补造旧输入；重算 = 新一轮复测 / 新 run
 
 ### 规则库的进化机制（不追求一次写全）
 
@@ -458,6 +495,8 @@ arbitration_pack:
 | `need_evidence` | 证据不足 | 记入采集要求，下次自动补 |
 
 每条裁决写 `arbitration` 表，并自动进 `regression/cases.yaml`。
+
+> **仲裁旁路只读（v1.13，吸收 artex 边界 ③）**：给仲裁决策包加的 LLM 辅助解释只能解释——**不能调工具、不能改 verdict / 状态**；与 §15.21 critic 一样只读。
 
 ### 人工通道（决定这套流程能不能用起来）
 
@@ -659,10 +698,12 @@ class Interrupt:
 | F1.1 | 解析 OpenAPI 3.x / Swagger 2.0，产出 endpoint + 参数 + 类型 | 覆盖率与规范一致 |
 | F1.2 | 解析路由表，与前端调用集合求差集 → **影子接口** | 能列出"后端有、前端没调"的接口 |
 | F1.3 | 从 minified bundle 提取 URL/参数，**每条必须带 source{file,line,snippet}** | 无 source 的标 `inferred`，不进主图 |
-| F1.4 | 指纹：框架/中间件/版本 | 输出到 surface |
+| F1.4 | 指纹：框架/中间件/版本/组件（轻量识别；`favicon_mmh3` + `technologies[]` 落 `asset_fact`） | 输出到 surface，并按「**指纹三用**」接入（v1.13）：① 对照指纹（框架默认页 / 错误页 / WAF 页 / 软 404 模板）② 检查项 / 载荷 / nuclei 子集选择 ③ 新颖度（product / version）；指纹仅 E4 证据（candidate，不得单独 confirmed）；缺失降级走通用检查，不阻断 |
 | F1.5 | 与上一版 surface 求 diff → 变更面 | 供 W2 增量选择 |
 
-**约束**：LLM 只参与 F1.3（语义抽取），其余确定性实现。
+**约束**：LLM 只参与 F1.3（语义抽取），其余确定性实现。指纹不参与最终定性——可作对照与选择输入，E4 版本 / 配置特征匹配仅 candidate 需人工。
+
+> **指纹三用（v1.13）**：响应模板指纹（`core/models.py` normalize + sha）用于软 404 / WAF / 动态页对照；资产指纹（F1.4）用于检查与载荷选择、对照与新颖度评分。无指纹不阻断（`redteam` 只给 URL + scope 也能跑），映射表（tech → 检查集 / nuclei 800 子集）先留接口、后置补全。
 
 ### 6.2 W2 验证
 
@@ -705,6 +746,7 @@ class Interrupt:
 | F4.5 | run 目录 | `runs/<run_id>/`，git 可管理 |
 | F4.6 | 报告两态（v1.12） | 草稿 `DRAFT`（可含 reviewed/inconclusive 标注）→ 人工批量确认 → 正式交付（正式只收 `confirmed`）；Critical 未修走门禁阻断 |
 | F4.7 | 多步证据链（v1.12） | 报告内 Burp 风格多步 HTTP 链折叠（请求/响应原文 + 逐步说明），可一键生成证据截图（关键行高亮） |
+| F4.8 | 复测与交接包（v1.13） | 复测会话 + 交接包：`report.md / report.json` + 脱敏 `evidence/` + **复测脚本** + 覆盖账本（skipped / inconclusive / 未覆盖孤岛），交被测项目开发方 / 其 Coding Agent 接着修、接着验；Coding Agent 不是 preflight 组件，不内置、不调用（协议见 §15.25） |
 
 ### 6.5 可提交性评分（v0.3 新增，仅 bounty）
 
@@ -751,7 +793,7 @@ submittable = 证据强度 × 影响面 × 可达性 × 新颖度 × 100
 
 | 类别 | 要求 |
 |---|---|
-| **可复现** | 同输入同输出（允许 LLM 参与的仅 F1.3 与 F3.1，且产出落库后固化） |
+| **可复现** | 同输入同输出；允许 LLM 参与：F1.3、F3.1、语义判定提案（§5.6 ①）、候选 / 排序 / 关系边提案——全部落库固化（输入快照 + 指纹 + 模型 / prompt / 规则版本），版本升级不追改旧快照，重算 = 新复测轮次；结论级：confirmed 前同条件重复复现 2–3 次全一致（§5.3） |
 | **可审计** | 每次工具调用写 decision 记录（谁、对什么、做了啥、为什么允许） |
 | **证据完整** | 请求/响应 100% 落盘 + sha256 + 工具名/版本/二进制 hash |
 | **限速** | 全局 / 单目标 / 单 endpoint 三级令牌桶 |
@@ -822,7 +864,11 @@ chain(id, finding_ids[], severity_before, severity_after,
 
 coverage(id, run_id, item_id, category, status[tested|skipped|missing], reason)
 
-retest(id, finding_id, ts, result[reproduced|fixed|inconclusive], evidence_id)
+retest(id, finding_id, ts, result[reproduced|fixed|inconclusive], evidence_id,
+       -- v1.13 扩列（吸收 artex finding_retests）：独立复测会话 + 结论级重复复现记录
+       status[pending|running|completed|failed|stopped], session_id, summary, evidence_md, error,
+       replay_count, replay_mode[auto|manual|none_write], snapshot, started_at, finished_at)
+-- 同一 finding 同时只允许一条 pending/running 复测（唯一活动索引）；历史永久保留
 
 -- v1.2 身份层：账号池 + 探测单元
 account(id, project_id, role, auth_type, secret_ref, profile, enabled, created_at)
@@ -1096,6 +1142,8 @@ core/       Python：无状态 CLI，JSONL 输出
 
 > **v0.4 关键区分：LLM 可以判"证据说明什么"（语义），不可以判"漏洞是否存在"（事实）。**
 > 后者必须由规则 + 证据链给出，否则回到参考架构的不可复现。
+>
+> **v1.13 口径（先判后验）**：LLM 可以提出结论提案（`claimed / candidate + why + evidence_refs`），但最终定性权仍归固定验证闸与人工 / critic——见 §5.6。
 
 ---
 
@@ -1254,6 +1302,21 @@ core/       Python：无状态 CLI，JSONL 输出
 - [ ] lesson 的 confidence/decay/promote/prune/evolve 可查；`skill_evolve` 只提案不自动上线
 - [ ] 明确不抄清单（宿主补丁/破甲/webshell/隧道/横向/计分）在代码与工具目录中均不存在
 
+### 12.14 双轴闸门与复现（v1.13 新增）
+
+- [ ] G1 分档：只给 URL + scope（无论 profile / intensity）能启动；缺 OpenAPI / 账号 / 画像只降级 + 记 skipped（`missing_identity`），不拒启动；只有 scope 缺失 / 过期或 bounty 缺授权凭证才拒绝启动
+- [ ] 越权五道闸（目标白名单 / 授权凭证 / 档位 / 审批 / 快照）在 §14 有正式定义并挂在 G3；R/P 在 scope 内免审、bounty 下 W 缺省免审，不出现"每一步都要审批"
+- [ ] confirmed 前同条件重复复现 2–3 次全一致（默认 3；确定性只读 2；时序 / 限流 / 盲注 3）；任一不一致自动降级 inconclusive 且不删证据；W/D 标 `replay_mode=none_write`
+- [ ] 模型判定提案一律 `claimed / candidate`（带 why + evidence_refs），最终三态由固定验证闸 / 人工 / critic 给出；无 why / 无 evidence_refs 的提案被拒收
+- [ ] G4 出门检查：evidence ID + 复现记录 + critic 无未解决 `material_defects` + inconclusive 已归档 + 覆盖账本 + 无高优先级未决仲裁；未决仲裁阻塞而非降级
+- [ ] critic 作为报告前自动复检：confirmed 候选默认过 critic（模型提案 / 高危 / 高价值强制，低价值按需 / 抽样）；critic 仍无网络、不碰目标、不做重放
+- [ ] 复测会话（§15.25）独立会话、最小 PoC、`reproduced / fixed / inconclusive` 三态；只有成功且 `fixed` 自动改状态；同一 finding 唯一活动复测
+- [ ] 交接包（F4.8）产出 report.md/json + 脱敏证据 + 复测脚本 + 覆盖账本；Coding Agent 不被 preflight 调用；发请求只走 preflight 执行器
+- [ ] 版本固化：输入快照 + 指纹 + 模型 / prompt / 规则版本落库，旧快照不追改、不用当前数据补造旧输入
+- [ ] 指纹三用（对照 / 检查与载荷选择 / 新颖度）生效；E4 指纹不得单独 confirmed；指纹缺失降级走通用检查不阻断
+- [ ] artex 三条工程边界生效：黑名单解码后再匹配（仅 §4.2 红线）、审批快照不完整强制转人工、审批 / 仲裁旁路只读
+- [ ] 闸门动作三档（阻断 / 降级 / 仅记录）在每条闸门声明；行为轴 fail-closed、结论轴 fail-soft；读操作降级放行、写操作从严
+
 ---
 
 ## 13. Skill 层设计（v0.2 新增）
@@ -1361,18 +1424,44 @@ max_skills=12，max_skill_bytes=65536；超出按“阶段相关性 + 最近使�
 
 ---
 
-## 14. 门禁（Gate）定义（v0.2 新增）
+## 14. 门禁与闸门（Gate & Gate Rails，v1.13 两轴重写）
 
-门禁是"不满足就不许进下一阶段"的硬检查。四个：
+术语：**门禁** = 流水线上的位置（G1–G4）；**闸** = 横切不变式（越权闸、可复现闸）；**发布门禁** = CI 里 Critical 未修阻断（§6.4 / F4.2），三者不要混用。
+
+### 14.1 两道硬边界
+
+| 轴 | 闸 | 管什么 | 默认动作 | 挂点 |
+|---|---|---|---|---|
+| 行为安全轴 | **越权五道闸**（目标白名单 / 授权凭证 / 档位 / 审批 / 快照） | 能不能做这个动作 | **fail-closed：默认 deny** | G3，逐请求 / 逐工具调用 |
+| 结论可信轴 | **可复现闸**（无证不判 / 分级匹配 / 重复复现 / 没测≠安全 / 同输入同输出） | 凭什么算 confirmed、能不能再来一次、没测怎么算 | **fail-soft：默认降级 inconclusive**，不允许"警告后仍 confirmed" | judge 出口 / finding 跃迁 / G4 / 复盘回归 |
+
+### 14.2 流程门禁 G1–G4（挂载点）
 
 | 门禁 | 触发点 | 检查项 | 不通过时 |
 |---|---|---|---|
-| **G1 输入门** | 开跑前 | scope 台账存在且未过期 / OpenAPI 可解析 / ≥2 个测试账号 / 标识画像齐全 | 拒绝启动，列出缺哪项 |
+| **G1 输入门** | 开跑前 | 任何 profile / intensity：目标 URL 可解析、scope 台账存在且未过期；bounty 另需授权凭证（编号 / 范围 / 有效期）。OpenAPI / 测试账号 / 标识画像为**可选增强**：缺失不拒启动，降级 + 记账（见下方分档） | 拒绝启动，列出缺哪项（仅 scope / 授权类缺失拒绝；增强项缺失降级放行） |
 | **G2 面门** | W1 结束、进 W2 前 | `surface.json` 非空 / 无 source 的已标 `inferred` / 影子接口已列出 | 退回补面，不许带残缺面进验证 |
-| **G3 执行门** | 每次工具调用前 | scope 命中 / 档位允许该 effect / 速率未超 / 未熔断 | 拒绝该次调用并记 `decision` |
-| **G4 出门** | 出报告前 | 每条 confirmed 有 evidence ID / inconclusive 已归档 / 覆盖率账本已生成 | 不许出报告 |
+| **G3 执行门** | 每次工具调用前 | scope 命中 / 档位允许该 effect / 速率未超 / 未熔断（+ 审批与快照，见 14.3） | 拒绝该次调用并记 `decision` |
+| **G4 出门** | 出报告前 | 每条 confirmed 有 evidence ID **且过可复现闸**（重复复现 2–3 次全一致，§5.3）/ confirmed 候选已过 critic 复检且无未解决 `material_defects` / inconclusive 已归档 / 覆盖率账本已生成 / 无高优先级未决仲裁 | 不许出报告；复现不了自动降级 inconclusive（不删证据） |
 
-### 门禁与档位的配合
+> **G1 分档（v1.13 定稿）**：只用 URL + scope 也能测；账号是可选增强（有账号测得更全，尤身份矩阵 / 越权类）。只有 scope / 授权类问题拒绝启动，其余缺项降级 + 记账，不拦：
+> - 任何 profile / intensity：无目标 URL、scope 台账缺失或过期 → **拒绝启动**
+> - bounty：缺授权凭证（授权书编号 / 范围 / 有效期）→ **拒绝启动**（§5.5）
+> - 缺 OpenAPI → 不拒：建面走 URL 自动发现，覆盖账本标 `skipped / missing`
+> - 缺账号 / 标识画像 → 不拒：匿名、暴露面等照跑；身份矩阵 / 越权类标 `skipped: missing_identity`（不得写成 `not_vuln`）
+> - redteam 缺 `capability_preflight` 必需项 → 不进 redteam（已有硬规则），降 `safe / standard` 或停在预检
+
+### 14.3 行为轴 · 越权五道闸（v1.13 从 README 收编）
+
+| 闸 | 规则 | 生效点 / 落地 |
+|---|---|---|
+| **目标白名单** | 未在 scope 中的主机拒绝访问；`deny_paths` 优先于允许 | G3 逐次校验 scope 命中；core 证据落盘校验 expected_host |
+| **授权凭证** | `authorization` 在项目开始时一次性登记：scope、授权书 / 编号、有效期、时间窗；bounty 必填，无凭证拒绝启动 | G1 输入门；缺失或范围歧义 → 拒绝启动或询问一次 |
+| **档位** | 操作四档 R 只读 / P 探测 / W 可清理写（需回滚）/ D 破坏性（需审批，默认禁止）；强度三档 safe / standard / redteam 与四档正交 | 出口约束（R/P 只放行读方法）；G3 校验档位允许该 effect |
+| **审批** | 只对 W、D、批量枚举、高代价分叉触发；R/P 在 scope 内免审；bounty 下 W 在授权范围内免审 | G3 `intercept_rule` 三态 + `approval_token`；`timeout_action=deny`（挂起超 60s 自动拒绝）；子 agent 的 `ask` 上浮父会话 / 工作台 |
+| **快照** | W 档动手前留快照、可回滚；回滚失败立即暂停后续所有 W 档动作，写 `cleanup_pending` 并在报告顶部标红 | §5.9；同账号 update 型操作串行锁 |
+
+**G3 必须默认 deny**，读 `decision` 表：
 
 ```
 G3 是唯一逐个请求生效的门禁，它读 decision 表：
@@ -1383,9 +1472,31 @@ G3 是唯一逐个请求生效的门禁，它读 decision 表：
         AND (effect != write OR approval_token != null)
 ```
 
-**G3 必须默认 deny，且受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束。** 任何一条不满足就走拒绝路径，不允许"警告后放行"（参考架构的 `intercept_rules` 默认 `allow`，是反面教材）。同时，Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
+受 `intercept_rule` 三态（`allow | ask | deny`）与 `timeout_action=deny`（挂起超 60s 未批自动拒绝）约束；任何一条不满足走拒绝路径，不允许"警告后放行"（参考架构的 `intercept_rules` 默认 `allow`，是反面教材）。Phase 2 探索启动时必须将 `scope.deny_paths` 与 `write_deny` 注入 system prompt 顶部（`constraintBlock`），放在探索启发式之上。
 
 **拦截规则试跑器与命中统计（v1.12，吸收 dsh-pentester）**：`intercept_rule` 除三态执行外，提供**试跑器**（输入一条拟执行的 `tool_name` + `tool_input`，预演命中哪条规则、结果 `allow/ask/deny`，不产生副作用）与**命中统计**（按规则/按 run 计数，进工作台规则面板）。子 agent 触发的 `ask` 审批自动上浮到父会话/工作台，不挂起子会话等人。
+
+**从 artex 抄的三条工程边界（v1.13，机制层照抄）**：
+- **黑名单解码后再匹配**：解析 JSON → 取所有字符串值 → 逐层解码（URL decode / unicode escape / 转义）→ 再匹配；只锚 §4.2 红线，不扩大黑名单（防正常 `bash` 误杀）。
+- **审批快照不完整强制转人工**：`approval_context` 必须含对象路径 / 大小 / sha256 / 完整源码 / `complete` 标志；不完整不得自动放行。只作用于被审批的那次 W / D / 批量 / 高代价动作，不影响 R/P 与读操作。
+- **审批 / 仲裁旁路只读**：给审批或仲裁决策包加的 LLM 解释只能解释——不能调工具、不能改 verdict / 状态。
+
+### 14.4 结论轴 · 可复现闸（v1.13）
+
+| 检查 | 内容 | 挂点 | 不通过时 |
+|---|---|---|---|
+| **无证不判** | confirmed 必须绑定原始 req / resp + hash + 工具版本 + 角色；LLM 只出提案（`claimed / candidate + why + evidence_refs`），只有 `observed` 能进 finding（§15.24.4） | judge 出口 / finding 跃迁 | 不得 confirmed（默认 inconclusive） |
+| **分级匹配** | E1 / E2 才进 Critical 门禁；E3 → probable（不进 Critical）；E4 → candidate 需人工；指纹只作对照与选择，不得单独 confirmed | judge 出口 | 降级到对应等级；Critical 拒绝放行 |
+| **重复复现** | confirmed 前同条件重放 2–3 次全一致（默认 3；确定性只读 2；时序 / 限流 / 盲注 3，§5.3）；W/D 用回滚校验 + 人工（`replay_mode=none_write`） | 定性后、报告前 | 任一不一致 → 自动降级 inconclusive（不删证据） |
+| **没测≠安全** | 每个接口写清 `tested / skipped / reason`；`skipped / missing` 禁止写成 `not_vuln`；未覆盖孤岛进 `missing` 驱动下一 wave | 覆盖账本 / G4 | 不得出正式报告，先补账本 |
+| **同输入同输出** | 无 LLM 路径输出完全一致；有 LLM 的输入快照 + 指纹 + 版本落库固化（不追改旧快照）；三次 confirmed 重合度 ≥90% 作回归验收；lesson 应用前重跑校准集、指标下降回滚 | 复盘回归 | 版本回落 / 回滚，不覆盖历史结论 |
+
+**闸门动作三档（每条闸门必须声明不通过时用哪档）**：
+- **阻断**（只留给：无授权凭证 / scope 台账缺失或过期、D 档未审批、scope 外目标）；
+- **降级**（结论轴默认：`inconclusive` / `skipped` / `missing` + 原因，不阻塞 run）；
+- **仅记录**（watch list，不阻塞，如非材料性 critic 担忧）。
+
+**总则**：行为轴 fail-closed、结论轴 fail-soft；闸门自身故障 / 数据缺失时，**读操作降级放行、写操作从严拒绝**；每个拒绝 / 降级都要给 `reason` 和 hint（下一步怎么办），可解卡、不卡死。
 
 ---
 
@@ -1996,6 +2107,8 @@ candidate → validated → applied → retired
 
 > 目的：主 agent 出结果时，临时起一个只读 `critic` 做对抗式复核；成功挑缺陷，失败给方向。
 > 关键：critic 不全程参与、不碰目标、不改 verdict；输出给用户，用户决定是否转发主 agent。
+>
+> **v1.13 定位补充 · 报告前自动复检**：confirmed 候选在出报告前默认过 critic——模型提案类、高危 / 高价值 finding 强制；其余低价值按需 / 抽样（受每 run 调用 / 成本上限与同证据哈希缓存约束）；G4 出门检查"confirmed 候选已过 critic 复检且无未解决 `material_defects`"。critic 无网络工具、不碰目标，**不做重放 / 重复复现**——重复复现由可复现闸（§5.3 / §14.4）与复测会话（§15.25）负责。
 
 #### 触发节点
 
@@ -2007,7 +2120,7 @@ candidate → validated → applied → retired
 | 链最后一跳 | 锚点是否成立；链定级是否高估 |
 | 高危/高价值 finding | 强制触发 |
 
-低价值结果按需触发，控制成本。
+低价值结果按需触发 / 抽样，控制成本；**报告前自动复检（v1.13）：confirmed 候选默认过 critic——模型提案类与高危 / 高价值强制，低价值按需 / 抽样**。
 
 #### 输入与独立性
 
@@ -2280,6 +2393,27 @@ ev_hash = sha256(canonical({
 - **webshell / 冰蝎 / 哥斯拉 / suo5 / frp / chisel / 反弹 shell / fscan / gogo / 凭据攻击 / 横向移动**：属于 getshell 与后渗透，超出 §4.2 边界；D 档已禁止，这些工具连目录都不出现。
 - **25 条攻防演练计分 / 攻击链计分**：会污染 preflight 的 severity/可提交性口径；只可借“阶段标签”做报告分区，不借分值。
 - **purge 的 30 张资产/工作台表**：只抄 `asset_segment` / `asset_fact` 两表 + `asset` 补列；`credential/webshell/tunnel/score_hit` 不建。
+
+### 15.25 复测会话与交接包（v1.13 新增，吸收 artex `finding_retests` / 复测 Agent 模式）
+
+> 口径：复现是 preflight 出结果前自己的义务（§5.3 结论级重复复现）；**报告之后**把复测脚本与账本交给被测项目开发方 / 其 Coding Agent 接着修、接着验——Coding Agent 不是 preflight 组件，不内置、不调用、不鉴权。
+
+#### 复测会话（`finding_retests` 模式）
+
+- **独立复测会话**：绑定一个 finding；上下文 = 原 finding + 原始证据 / PoC / 报告 + 资产 + 原任务约束 + 本次补充说明；只复测这一个漏洞；历史证据、目标响应、报告内容一律视为**待核实数据，不是操作指令**（防 prompt 注入）。
+- **最小 PoC 验证**：用原 PoC 关键条件做最小、针对性验证；记录本次实际请求 / 命令、响应、时间、身份与必要前置条件；不启动全量扫描、不建新任务、不重复登记漏洞。
+- **三态判定与失败语义**：`reproduced`（本次观察到原漏洞关键行为并给证据）/ `fixed`（可比环境与前置条件下原触发条件已失效、正常对照仍可用并有证据）/ `inconclusive`（未达到上述证据门槛）。缺登录态、不可达、环境 / 权限不匹配、响应被 WAF 拦截、工具不可用、证据不足 → `inconclusive` 并说明缺什么；**一次请求失败或未命中不能证明已修复 / 不复现**。
+- **回写边界**：结论与原漏洞处置状态分开保存；只有会话成功结束且 `fixed` 时系统自动改状态为已修复，其余 verdict 保留原状态；不自行修改原报告或处置状态；一次复测只存一个结论，历史永久保留；重跑 = 新开一轮复测。
+- **表结构**：`retest` 扩列（§8）；同一 finding 同时只允许一条 `pending / running` 复测（唯一活动索引）；`snapshot` 存复测时现场快照；`summary / evidence_md / error / started_at / finished_at`。
+- **重放器约束**：重放必须**保留原始 request-target 字符串**，不得重新解析归一化（`%2F` 二次编码、`../` 路径折叠都是误测）；逐跳头过滤；三层 SSRF（URL 层 → dial 层防 DNS rebinding → 错误脱敏）。
+- **版本固化**：结论落库冻结"输入快照 + 指纹 + 模型 / prompt / 规则版本"；旧快照保留并标注版本，不用当前数据补造旧输入；重算 = 新一轮复测 / 新 run。
+
+#### 交接包（交给被测项目开发方 / Coding Agent）
+
+- **交接物**：`report.md` + `report.json` + 脱敏 `evidence/`（Cookie / Token / 手机号脱敏）+ **复测脚本**（F4.4）+ 覆盖账本（skipped / inconclusive / 未覆盖孤岛）。
+- **分工**：preflight 只负责黑盒采集、证据与复现；被测项目开发方或其 Coding Agent 白盒读代码、跑本地复现、修复，再用同一份复测脚本回 preflight 复测关闭。**不内置、不调用、不鉴权对方的 Coding Agent**。
+- **边界**：发请求仍只由 preflight 执行器发（走 scope / G3），Coding Agent 不自己联网扫；其验证结果走受控回写落 `retest`；代码级证据（读码 / 单测）只能作为新证据 / 反驳（记 authority），**不得用"读代码觉得没问题"直接推翻运行时 confirmed**。
+- **否定结论证据门槛**（来自 artex 踩坑）：对"不可注入 / 无登录入口"等否定结论，必须先穷尽合理手段（换编码 / 参数 / 路径 / 方法），否则标 `inferred` / 不写 `not_vuln`，避免草率否定把路线焊死。
 
 ---
 
@@ -2609,3 +2743,4 @@ constraints:
 | v1.10 | 2026-12-12 | **首个可执行 Demo 纵切**：新增 §4.3，明确只给 `base_url + scope` 的 5 条纵切验收（自动建面 ≥10、匿名 control/attack/truth、三态绑定证据、覆盖账本不把 skipped 写成 not_vuln）；配套 `docs/PRD纵向Demo-v1.md`；本地靶场实测 17 个 endpoint / 实测 8 个，9 条只读规则保留为回归集 |
 | v1.11 | 2026-12-14 | **口径修正**：§15.19 命令执行放宽为"宿主零 shell、容器内先宽后紧"（通用 bash + script_sandbox 进 P0、出口拦写、黑名单只拦 §4.2 红线，nuclei/ffuf 进 P0）；附录 A.5 nuclei 模板口径统一为 14,057 → 3,205 候选池 → 约 800 执行集；沙箱规格同步（§5 重写、§8.1 子 agent 会话隔离口径） |
 | v1.12 | 2026-12-15 | **吸收 dsh-pentester 格式**：§15.19 黑板格式（append-only 四类条目、Intent 单 owner CAS + DAG 防环 + 租约、Fact L0/L1/L2 分层 + 冲突暂停下游、Watchdog 预算熔断）；§5.10 未覆盖孤岛投影；§6.4 报告两态（DRAFT→正式）+ 多步 HTTP 证据链/证据截图；§14 G3 拦截规则试跑器 + 命中统计 + 审批上浮；前端参考素材落盘 `reference/dsh-pentester/` |
+| v1.13 | 2026-12-15 | **双轴闸门 + 先判后验 + 复现闸**：§14 重写为两道硬边界（越权五道闸收编入 PRD，挂 G3；可复现闸挂 judge 出口 / finding 跃迁 / G4 / 复盘；动作三档；术语统一）；§5.6 改"模型提案 → 固定验证闸 → 人工/critic → 出口复现闸"；§5.3 结论级重复复现 2–3 次硬规则；§15.21 critic 定位为报告前自动复检；新增 §15.25 复测会话（finding_retests 模式）与交接包（交给被测项目开发方 / Coding Agent）；§6.4 F4.8；§6.1 F1.4 指纹三用；§8 `retest` 扩列；§7 NFR 固化口径；§12.14 验收；G1 分档定稿（仅 scope / 授权缺失拒启动，账号 / OpenAPI 为可选增强，缺了降级 + skipped） |
