@@ -1,0 +1,887 @@
+{
+  "generated_at": "2026-12-16T18:40:00+08:00",
+  "date": "2026-12-16",
+  "targets": [
+    {
+      "name": "OWASP Juice Shop 20.5.0",
+      "upstream": "https://github.com/juice-shop/juice-shop/releases/tag/v20.5.0",
+      "url": "http://127.0.0.1:3010",
+      "runtime": "Node.js v22.24.0 (portable), release zip node22_win32_x64",
+      "runs": [
+        {
+          "mode": "rules",
+          "label": "9 条可执行规则（默认 authz 路径）",
+          "args": "",
+          "run_id": "rules-1",
+          "run_dir": "runs/oss-20261216-juice/rules-1",
+          "verdict_counts": {
+            "confirmed": 4,
+            "inconclusive": 1,
+            "not_vuln": 4
+          },
+          "evidence_files": 10,
+          "findings": [
+            {
+              "rule": "authz.anonymous.access",
+              "verdict": "confirmed",
+              "severity": "critical",
+              "evidence_id": "ev-001",
+              "evidence_url": "http://127.0.0.1:3010/rest/admin/application-configuration",
+              "evidence_status": 200,
+              "evidence_bytes": 36154,
+              "reason": "未携带任何身份凭据即可从敏感接口读取到非空 JSON 业务数据。",
+              "title": "敏感接口允许匿名未授权访问"
+            },
+            {
+              "rule": "cors.wildcard.credentialed",
+              "verdict": "inconclusive",
+              "severity": "high",
+              "evidence_id": "ev-002",
+              "evidence_url": "http://127.0.0.1:3010/",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "服务器配置了通配跨域（ACAO: *，未带凭据），若仅用于公开只读数据则可接受，建议确认",
+              "title": "CORS 跨域配置过宽"
+            },
+            {
+              "rule": "exposure.backup",
+              "verdict": "confirmed",
+              "severity": "high",
+              "evidence_id": "ev-003",
+              "evidence_url": "http://127.0.0.1:3010/ftp",
+              "evidence_status": 200,
+              "evidence_bytes": 11296,
+              "reason": "路径 http://127.0.0.1:3010/ftp 直接开启了目录浏览（列出了服务器上的文件清单），攻击者可直接下载敏感文档或备份文件。",
+              "title": "敏感目录浏览或备份文件暴露"
+            },
+            {
+              "rule": "exposure.env",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-004",
+              "evidence_url": "http://127.0.0.1:3010/.env",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "网站返回了伪装成 200 的“页面不存在”提示（与基准模板一致），未泄露 .env 配置文件",
+              "title": "环境配置文件（.env）暴露"
+            },
+            {
+              "rule": "exposure.git",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-005",
+              "evidence_url": "http://127.0.0.1:3010/.git/HEAD",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "网站返回了伪装成 200 的“页面不存在”提示（与基准模板一致），未泄露 .git 源码目录",
+              "title": "源码管理目录（.git）暴露"
+            },
+            {
+              "rule": "hdr.missing.csp",
+              "verdict": "confirmed",
+              "severity": "low",
+              "evidence_id": "ev-006",
+              "evidence_url": "http://127.0.0.1:3010/",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "页面包含可执行脚本但未配置 Content-Security-Policy 响应头，一旦出现 XSS 漏洞将缺乏浏览器层拦截兜底。",
+              "title": "未配置内容安全策略（CSP）"
+            },
+            {
+              "rule": "hdr.missing.hsts",
+              "verdict": "not_vuln",
+              "severity": "medium",
+              "evidence_id": "ev-007",
+              "evidence_url": "http://127.0.0.1:3010/",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "目标为普通 HTTP 站点，强制加密访问（HSTS） 不适用",
+              "title": "未启用强制加密访问（HSTS）"
+            },
+            {
+              "rule": "secret.error.stacktrace",
+              "verdict": "confirmed",
+              "severity": "low",
+              "evidence_id": "ev-008",
+              "evidence_url": "http://127.0.0.1:3010/api/admin",
+              "evidence_status": 500,
+              "evidence_bytes": 2968,
+              "reason": "错误响应直接暴露了服务端代码堆栈或内部路径（命中 `id=\"stacktrace\"`），攻击者可借此摸清框架版本与代码目录结构。",
+              "title": "错误页代码堆栈泄露"
+            },
+            {
+              "rule": "meta.negative.control",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-009",
+              "evidence_url": "http://127.0.0.1:3010/1af6c38ca96af73ba88cf237",
+              "evidence_status": 200,
+              "evidence_bytes": 10017,
+              "reason": "负样本自检通过：基线准确且敏感路径判定器零误报",
+              "title": "规则库自检（不存在路径负样本）"
+            }
+          ]
+        },
+        {
+          "mode": "vertical",
+          "label": "自动建面 + 匿名验证（URL 输入）",
+          "args": "",
+          "run_id": "vertical-1",
+          "run_dir": "runs/oss-20261216-juice/vertical-1",
+          "verdict_counts": {
+            "not_vuln": 15,
+            "inconclusive": 24,
+            "confirmed": 1
+          },
+          "evidence_files": 81,
+          "findings": [
+            {
+              "rule": "authz.anonymous.access@/api/Addresss",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-001-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Addresss",
+              "evidence_status": 401,
+              "evidence_bytes": 83,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-001-c / 重复 ev-anon-001-a）",
+              "title": "接口 /api/Addresss 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/BasketItems",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-002-a",
+              "evidence_url": "http://127.0.0.1:3010/api/BasketItems",
+              "evidence_status": 401,
+              "evidence_bytes": 972,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-002-c / 重复 ev-anon-002-a）",
+              "title": "接口 /api/BasketItems 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Cards",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-003-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Cards",
+              "evidence_status": 401,
+              "evidence_bytes": 83,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-003-c / 重复 ev-anon-003-a）",
+              "title": "接口 /api/Cards 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Challenges",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-004-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Challenges",
+              "evidence_status": 200,
+              "evidence_bytes": 67661,
+              "reason": "响应体明确提示未登录或无权限（对照 ev-anon-004-c / 重复 ev-anon-004-a）",
+              "title": "接口 /api/Challenges 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Challenges/?key=nftMintChallenge",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-005-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Challenges/?key=nftMintChallenge",
+              "evidence_status": 200,
+              "evidence_bytes": 987,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-005-c / 重复 ev-anon-005-a）",
+              "title": "接口 /api/Challenges/?key=nftMintChallenge 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Complaints",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-006-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Complaints",
+              "evidence_status": 401,
+              "evidence_bytes": 972,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-006-c / 重复 ev-anon-006-a）",
+              "title": "接口 /api/Complaints 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Deliverys",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-007-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Deliverys",
+              "evidence_status": 200,
+              "evidence_bytes": 266,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-007-c / 重复 ev-anon-007-a）",
+              "title": "接口 /api/Deliverys 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Feedbacks",
+              "verdict": "confirmed",
+              "severity": "critical",
+              "evidence_id": "ev-anon-008-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Feedbacks",
+              "evidence_status": 200,
+              "evidence_bytes": 1734,
+              "reason": "未携带任何身份凭据即可读取包含 userid 等字段的非空 JSON 业务数据。（对照 ev-anon-008-c / 重复 ev-anon-008-a）",
+              "title": "接口 /api/Feedbacks 允许匿名读取业务数据"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Hints",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-009-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Hints",
+              "evidence_status": 200,
+              "evidence_bytes": 99623,
+              "reason": "响应体明确提示未登录或无权限（对照 ev-anon-009-c / 重复 ev-anon-009-a）",
+              "title": "接口 /api/Hints 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Products",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-010-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Products",
+              "evidence_status": 200,
+              "evidence_bytes": 26426,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-010-c / 重复 ev-anon-010-a）",
+              "title": "接口 /api/Products 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Quantitys",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-011-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Quantitys",
+              "evidence_status": 200,
+              "evidence_bytes": 7628,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-011-c / 重复 ev-anon-011-a）",
+              "title": "接口 /api/Quantitys 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Recycles",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-012-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Recycles",
+              "evidence_status": 200,
+              "evidence_bytes": 76,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-012-c / 重复 ev-anon-012-a）",
+              "title": "接口 /api/Recycles 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/SecurityAnswers",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-013-a",
+              "evidence_url": "http://127.0.0.1:3010/api/SecurityAnswers",
+              "evidence_status": 401,
+              "evidence_bytes": 972,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-013-c / 重复 ev-anon-013-a）",
+              "title": "接口 /api/SecurityAnswers 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/SecurityQuestions",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-014-a",
+              "evidence_url": "http://127.0.0.1:3010/api/SecurityQuestions",
+              "evidence_status": 200,
+              "evidence_bytes": 1934,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-014-c / 重复 ev-anon-014-a）",
+              "title": "接口 /api/SecurityQuestions 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/api/Users",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-015-a",
+              "evidence_url": "http://127.0.0.1:3010/api/Users",
+              "evidence_status": 401,
+              "evidence_bytes": 972,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-015-c / 重复 ev-anon-015-a）",
+              "title": "接口 /api/Users 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/admin",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-016-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/admin",
+              "evidence_status": 500,
+              "evidence_bytes": 2970,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-016-c / 重复 ev-anon-016-a）",
+              "title": "接口 /rest/admin 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/captcha",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-017-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/captcha",
+              "evidence_status": 200,
+              "evidence_bytes": 47,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-017-c / 重复 ev-anon-017-a）",
+              "title": "接口 /rest/captcha 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/chat",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-018-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/chat",
+              "evidence_status": 500,
+              "evidence_bytes": 2968,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-018-c / 重复 ev-anon-018-a）",
+              "title": "接口 /rest/chat 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-019-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code",
+              "evidence_status": 200,
+              "evidence_bytes": 79,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-019-c / 重复 ev-anon-019-a）",
+              "title": "接口 /rest/continue-code 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code-findIt",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-020-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code-findIt",
+              "evidence_status": 200,
+              "evidence_bytes": 2,
+              "reason": "返回 200 但无法自动区分是公开数据还是未授权业务数据，建议人工核验（对照 ev-anon-020-c / 重复 ev-anon-020-a）",
+              "title": "接口 /rest/continue-code-findIt 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code-findIt/apply/",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-021-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code-findIt/apply/",
+              "evidence_status": 500,
+              "evidence_bytes": 3014,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-021-c / 重复 ev-anon-021-a）",
+              "title": "接口 /rest/continue-code-findIt/apply/ 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code-fixIt",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-022-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code-fixIt",
+              "evidence_status": 200,
+              "evidence_bytes": 2,
+              "reason": "返回 200 但无法自动区分是公开数据还是未授权业务数据，建议人工核验（对照 ev-anon-022-c / 重复 ev-anon-022-a）",
+              "title": "接口 /rest/continue-code-fixIt 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code-fixIt/apply/",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-023-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code-fixIt/apply/",
+              "evidence_status": 500,
+              "evidence_bytes": 3012,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-023-c / 重复 ev-anon-023-a）",
+              "title": "接口 /rest/continue-code-fixIt/apply/ 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/continue-code/apply/",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-024-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/continue-code/apply/",
+              "evidence_status": 500,
+              "evidence_bytes": 3000,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-024-c / 重复 ev-anon-024-a）",
+              "title": "接口 /rest/continue-code/apply/ 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/country-mapping",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-025-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/country-mapping",
+              "evidence_status": 500,
+              "evidence_bytes": 0,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-025-c / 重复 ev-anon-025-a）",
+              "title": "接口 /rest/country-mapping 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/deluxe-membership",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-026-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/deluxe-membership",
+              "evidence_status": 400,
+              "evidence_bytes": 72,
+              "reason": "返回 400 但无法自动区分是公开数据还是未授权业务数据，建议人工核验（对照 ev-anon-026-c / 重复 ev-anon-026-a）",
+              "title": "接口 /rest/deluxe-membership 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/image-captcha/",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-027-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/image-captcha/",
+              "evidence_status": 401,
+              "evidence_bytes": 46,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-027-c / 重复 ev-anon-027-a）",
+              "title": "接口 /rest/image-captcha/ 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/memories",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-028-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/memories",
+              "evidence_status": 200,
+              "evidence_bytes": 6183,
+              "reason": "响应体明确提示未登录或无权限（对照 ev-anon-028-c / 重复 ev-anon-028-a）",
+              "title": "接口 /rest/memories 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/order-history",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-029-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/order-history",
+              "evidence_status": 500,
+              "evidence_bytes": 3003,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-029-c / 重复 ev-anon-029-a）",
+              "title": "接口 /rest/order-history 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/products",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-030-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/products",
+              "evidence_status": 500,
+              "evidence_bytes": 2976,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-030-c / 重复 ev-anon-030-a）",
+              "title": "接口 /rest/products 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/repeat-notification",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-031-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/repeat-notification",
+              "evidence_status": 200,
+              "evidence_bytes": 2,
+              "reason": "返回 200 但无法自动区分是公开数据还是未授权业务数据，建议人工核验（对照 ev-anon-031-c / 重复 ev-anon-031-a）",
+              "title": "接口 /rest/repeat-notification 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/saveLoginIp",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-032-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/saveLoginIp",
+              "evidence_status": 401,
+              "evidence_bytes": 12,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-032-c / 重复 ev-anon-032-a）",
+              "title": "接口 /rest/saveLoginIp 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/track-order",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-033-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/track-order",
+              "evidence_status": 500,
+              "evidence_bytes": 2982,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-033-c / 重复 ev-anon-033-a）",
+              "title": "接口 /rest/track-order 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-034-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user",
+              "evidence_status": 500,
+              "evidence_bytes": 2968,
+              "reason": "服务端返回 500（限流或异常），无法确认是否需要鉴权（对照 ev-anon-034-c / 重复 ev-anon-034-a）",
+              "title": "接口 /rest/user 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user/authentication-details/",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-035-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user/authentication-details/",
+              "evidence_status": 401,
+              "evidence_bytes": 972,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-035-c / 重复 ev-anon-035-a）",
+              "title": "接口 /rest/user/authentication-details/ 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user/change-password?current=",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-036-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user/change-password?current=",
+              "evidence_status": 401,
+              "evidence_bytes": 25,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-036-c / 重复 ev-anon-036-a）",
+              "title": "接口 /rest/user/change-password?current= 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user/login",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-037-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user/login",
+              "evidence_status": 500,
+              "evidence_bytes": 2980,
+              "reason": "未登录访问被自动跳转至登录页，鉴权正常（对照 ev-anon-037-c / 重复 ev-anon-037-a）",
+              "title": "接口 /rest/user/login 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user/security-question?email=",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-038-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user/security-question?email=",
+              "evidence_status": 200,
+              "evidence_bytes": 2,
+              "reason": "返回 200 但无法自动区分是公开数据还是未授权业务数据，建议人工核验（对照 ev-anon-038-c / 重复 ev-anon-038-a）",
+              "title": "接口 /rest/user/security-question?email= 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/user/whoami",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-039-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/user/whoami",
+              "evidence_status": 200,
+              "evidence_bytes": 11,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-039-c / 重复 ev-anon-039-a）",
+              "title": "接口 /rest/user/whoami 匿名访问检查"
+            },
+            {
+              "rule": "authz.anonymous.access@/rest/wallet/balance",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-anon-040-a",
+              "evidence_url": "http://127.0.0.1:3010/rest/wallet/balance",
+              "evidence_status": 401,
+              "evidence_bytes": 83,
+              "reason": "接口返回 401，已拒绝匿名访问（对照 ev-anon-040-c / 重复 ev-anon-040-a）",
+              "title": "接口 /rest/wallet/balance 匿名访问检查"
+            }
+          ],
+          "coverage": {
+            "summary": {
+              "total": 50,
+              "tested": 40,
+              "skipped": 10,
+              "missing": 0
+            },
+            "by_reason": {
+              "auth_denied": 12,
+              "ambiguous_json": 17,
+              "business_data": 1,
+              "waf_or_error": 10,
+              "side_effect_path": 1,
+              "probe_budget": 1,
+              "not_api_endpoint": 8
+            }
+          },
+          "sources": {
+            "js": 48,
+            "html": 1,
+            "robots": 1
+          },
+          "confirmed_endpoints": [
+            "/api/Feedbacks"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "VAmPI (erev0s/VAmPI, master)",
+      "upstream": "https://github.com/erev0s/VAmPI",
+      "url": "http://127.0.0.1:5055",
+      "runtime": "Python 3.11.15 venv, Flask/connexion; /createdb 初始化",
+      "runs": [
+        {
+          "mode": "rules",
+          "label": "auth-path=users/v1/_debug",
+          "args": "",
+          "run_id": "rules-debug-1",
+          "run_dir": "runs/oss-20261216-vampi/rules-debug-1",
+          "verdict_counts": {
+            "confirmed": 1,
+            "not_vuln": 8
+          },
+          "evidence_files": 10,
+          "findings": [
+            {
+              "rule": "authz.anonymous.access",
+              "verdict": "confirmed",
+              "severity": "critical",
+              "evidence_id": "ev-001",
+              "evidence_url": "http://127.0.0.1:5055/users/v1/_debug",
+              "evidence_status": 200,
+              "evidence_bytes": 141,
+              "reason": "未携带任何身份凭据即可从敏感接口读取到非空 JSON 业务数据。",
+              "title": "敏感接口允许匿名未授权访问"
+            },
+            {
+              "rule": "cors.wildcard.credentialed",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-002",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "未对外开放宽松跨域（未返回 Access-Control-Allow-Origin）",
+              "title": "CORS 跨域配置过宽"
+            },
+            {
+              "rule": "exposure.backup",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-003",
+              "evidence_url": "http://127.0.0.1:5055/ftp",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），未发现备份或目录暴露",
+              "title": "敏感目录浏览或备份文件暴露"
+            },
+            {
+              "rule": "exposure.env",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-004",
+              "evidence_url": "http://127.0.0.1:5055/.env",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），确认不存在 .env 配置文件 泄露",
+              "title": "环境配置文件（.env）暴露"
+            },
+            {
+              "rule": "exposure.git",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-005",
+              "evidence_url": "http://127.0.0.1:5055/.git/HEAD",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），确认不存在 .git 源码目录 泄露",
+              "title": "源码管理目录（.git）暴露"
+            },
+            {
+              "rule": "hdr.missing.csp",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-006",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "目标非含脚本的 HTML 页面，内容安全策略（CSP） 不适用",
+              "title": "未配置内容安全策略（CSP）"
+            },
+            {
+              "rule": "hdr.missing.hsts",
+              "verdict": "not_vuln",
+              "severity": "medium",
+              "evidence_id": "ev-007",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "目标为普通 HTTP 站点，强制加密访问（HSTS） 不适用",
+              "title": "未启用强制加密访问（HSTS）"
+            },
+            {
+              "rule": "secret.error.stacktrace",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-008",
+              "evidence_url": "http://127.0.0.1:5055/api/admin",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "错误响应未暴露代码堆栈或内部路径",
+              "title": "错误页代码堆栈泄露"
+            },
+            {
+              "rule": "meta.negative.control",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-009",
+              "evidence_url": "http://127.0.0.1:5055/eceb8bd6184a1acdbf240493",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "负样本自检通过：基线准确且敏感路径判定器零误报",
+              "title": "规则库自检（不存在路径负样本）"
+            }
+          ]
+        },
+        {
+          "mode": "rules",
+          "label": "auth-path=users/v1",
+          "args": "",
+          "run_id": "rules-users-1",
+          "run_dir": "runs/oss-20261216-vampi/rules-users-1",
+          "verdict_counts": {
+            "confirmed": 1,
+            "not_vuln": 8
+          },
+          "evidence_files": 10,
+          "findings": [
+            {
+              "rule": "authz.anonymous.access",
+              "verdict": "confirmed",
+              "severity": "critical",
+              "evidence_id": "ev-001",
+              "evidence_url": "http://127.0.0.1:5055/users/v1",
+              "evidence_status": 200,
+              "evidence_bytes": 92,
+              "reason": "未携带任何身份凭据即可从敏感接口读取到非空 JSON 业务数据。",
+              "title": "敏感接口允许匿名未授权访问"
+            },
+            {
+              "rule": "cors.wildcard.credentialed",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-002",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "未对外开放宽松跨域（未返回 Access-Control-Allow-Origin）",
+              "title": "CORS 跨域配置过宽"
+            },
+            {
+              "rule": "exposure.backup",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-003",
+              "evidence_url": "http://127.0.0.1:5055/ftp",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），未发现备份或目录暴露",
+              "title": "敏感目录浏览或备份文件暴露"
+            },
+            {
+              "rule": "exposure.env",
+              "verdict": "not_vuln",
+              "severity": "critical",
+              "evidence_id": "ev-004",
+              "evidence_url": "http://127.0.0.1:5055/.env",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），确认不存在 .env 配置文件 泄露",
+              "title": "环境配置文件（.env）暴露"
+            },
+            {
+              "rule": "exposure.git",
+              "verdict": "not_vuln",
+              "severity": "high",
+              "evidence_id": "ev-005",
+              "evidence_url": "http://127.0.0.1:5055/.git/HEAD",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "网站返回 404（与不存在页面基准模板一致），确认不存在 .git 源码目录 泄露",
+              "title": "源码管理目录（.git）暴露"
+            },
+            {
+              "rule": "hdr.missing.csp",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-006",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "目标非含脚本的 HTML 页面，内容安全策略（CSP） 不适用",
+              "title": "未配置内容安全策略（CSP）"
+            },
+            {
+              "rule": "hdr.missing.hsts",
+              "verdict": "not_vuln",
+              "severity": "medium",
+              "evidence_id": "ev-007",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "目标为普通 HTTP 站点，强制加密访问（HSTS） 不适用",
+              "title": "未启用强制加密访问（HSTS）"
+            },
+            {
+              "rule": "secret.error.stacktrace",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-008",
+              "evidence_url": "http://127.0.0.1:5055/api/admin",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "错误响应未暴露代码堆栈或内部路径",
+              "title": "错误页代码堆栈泄露"
+            },
+            {
+              "rule": "meta.negative.control",
+              "verdict": "not_vuln",
+              "severity": "low",
+              "evidence_id": "ev-009",
+              "evidence_url": "http://127.0.0.1:5055/cb18e1abc74303030e3ad692",
+              "evidence_status": 404,
+              "evidence_bytes": 205,
+              "reason": "负样本自检通过：基线准确且敏感路径判定器零误报",
+              "title": "规则库自检（不存在路径负样本）"
+            }
+          ]
+        },
+        {
+          "mode": "vertical",
+          "label": "URL=/ui/（Swagger UI）",
+          "args": "",
+          "run_id": "vertical-ui-1",
+          "run_dir": "runs/oss-20261216-vampi/vertical-ui-1",
+          "verdict_counts": {
+            "inconclusive": 1
+          },
+          "evidence_files": 3,
+          "findings": [
+            {
+              "rule": "authz.anonymous.access@/",
+              "verdict": "inconclusive",
+              "severity": "critical",
+              "evidence_id": "ev-anon-001-a",
+              "evidence_url": "http://127.0.0.1:5055/",
+              "evidence_status": 200,
+              "evidence_bytes": 271,
+              "reason": "接口返回非空 JSON，但字段不足以判断是公开数据还是业务数据（未命中手机号/用户/订单等特征），建议人工确认。（对照 ev-anon-001-c / 重复 ev-anon-001-a）",
+              "title": "接口 / 匿名访问检查"
+            }
+          ],
+          "coverage": {
+            "summary": {
+              "total": 1,
+              "tested": 1,
+              "skipped": 0,
+              "missing": 0
+            },
+            "by_reason": {
+              "ambiguous_json": 1
+            }
+          },
+          "sources": {
+            "html": 1
+          },
+          "confirmed_endpoints": []
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "所有运行都在本机临时启动的开源靶场上完成，跑完已停止进程；证据在 runs/oss-20261216-juice 与 runs/oss-20261216-vampi。",
+    "Git Bash 会把以 / 开头的参数转成 Windows 路径（--auth-path /users/... 变成 C:/Program Files/Git/users/...），因此 auth-path 使用不带前导斜杠的写法 users/v1/_debug。",
+    "Juice Shop 要求 Node 22–26；本机 Node 20 会触发 precondition 退出，使用下载的便携 Node v22.24.0。",
+    "Juice Shop secret.error.stacktrace 的 confirmed 证据正文确实包含 Express 错误页和 D:\\... 路径堆栈，不是纯误报。"
+  ]
+}
