@@ -1,6 +1,11 @@
 # PRD：半黑盒上线前自测平台
 
-> 版本 v1.13 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+> 版本 v1.14 ｜ 状态：设计收口版 + 首个可执行 Demo 纵切已落地
+>
+> **v1.14 变更**（补两条 P1 输入/协同口径，**不扩 P0**，2026-12-16）：
+> 1. **§6.1 F1.6 源码/文件夹输入源（P1）**：本地源码目录/压缩包只读解析 → 路由/参数/OpenAPI/前端调用/配置线索 → surface + 假设/候选（每条带 `source{file,line,snippet}`）；只做建面与假设，**任何 confirmed 仍必须有动态 HTTP 证据 + 复现闸**；未给 URL/未授权时不出 confirmed / not_vuln。
+> 2. **§6.1 F1.7 人工浏览器会话与抓包导入（P1）**：人工在内置/本机浏览器操作（DevTools/代理录制 HAR 或 JSONL）→ 按 scope 过滤 + 脱敏 → 作为建面与证据候选（`capture_kind=human_capture`）；仅作候选，经 probe 复验 + 同条件重复一致才 confirmed；不是桌面控制，也不接管 F12。
+> 3. **§4.3 明确 P0 输入边界**：P0 / 首个可执行 Demo 仍只接受 `base_url + scope`（OpenAPI/账号可选增强），F1.6/F1.7 不纳入 P0 验收；**§12.15 新增 P1 验收**；不新增 P0 表，P1 实施时再补 schema。
 >
 > **v1.13 变更**（双轴闸门 + 先判后验 + 复现闸，2026-12-15）：
 > 1. **§14 两道硬边界**：行为安全轴「越权五道闸」（目标白名单 / 授权凭证 / 档位 / 审批 / 快照，从 README 收编入 PRD，挂 G3）＋ 结论可信轴「可复现闸」（无证不判 / 分级匹配 / 重复复现 / 没测≠安全 / 同输入同输出）；G4 出门升级为"过可复现闸"；新增闸门动作三档（阻断 / 降级 / 仅记录）与 fail-closed（行为轴）/ fail-soft（结论轴）总则；术语统一（门禁=流程位置、闸=横切不变式、发布门禁=CI 阻断）。
@@ -132,13 +137,13 @@
 
 ### 1.1 一句话
 
-输入一个 URL（最小只需 URL + scope；OpenAPI 与测试账号是可选增强），输出**每一条都能复现、能定级、能复测**的漏洞报告，并回答"这次发布我到底验了什么、没验什么"。
+输入一个 URL（最小只需 URL + scope；OpenAPI 与测试账号是可选增强；P1 起可叠加本地源码文件夹作建面/假设输入），输出**每一条都能复现、能定级、能复测**的漏洞报告，并回答"这次发布我到底验了什么、没验什么"。
 
 ### 1.2 它是什么
 
 | 是 | 说明 |
 |---|---|
-| 半黑盒 DAST | 白盒建面（OpenAPI/路由表/前端 bundle）+ 黑盒验证（真实 HTTP） |
+| 半黑盒 DAST | 白盒建面（OpenAPI/路由表/前端 bundle；P1 加源码/文件夹输入）+ 黑盒验证（真实 HTTP） |
 | 证据系统 | 每条结论挂原始 req/resp + hash + 工具版本 |
 | 覆盖率账本 | 能证明"OWASP 92 项覆盖了 78 项，缺哪 14 项" |
 | 门禁 | 可进 CI，Critical 未修则阻断发布 |
@@ -234,6 +239,8 @@
 5. 报告可复现，且不把 `skipped / missing` 写成 `not_vuln`。
 
 实现与验收细则见 [`docs/PRD纵向Demo-v1.md`](docs/PRD纵向Demo-v1.md)。本地靶场实测：自动发现 17 个 endpoint，实测 8 个，control/attack 双证据，覆盖账本 9 个跳过项；现有 9 条只读规则保留为 `safe` 回归集。
+
+> **P0 输入边界（v1.14）**：P0 / 首个可执行 Demo 仍只接受 `base_url + scope`（OpenAPI、账号为可选增强）；F1.6 源码/文件夹输入与 F1.7 人工浏览器会话/抓包导入是 **P1** 设计，不纳入 P0 验收。静态候选与人工捕获只能生成 surface / 假设 / 证据候选，不能直接写成 `confirmed` 或 `not_vuln`——结论仍须走动态 control/attack/truth + 复现闸（§5.3 / §14.4）。
 
 ---
 
@@ -700,10 +707,30 @@ class Interrupt:
 | F1.3 | 从 minified bundle 提取 URL/参数，**每条必须带 source{file,line,snippet}** | 无 source 的标 `inferred`，不进主图 |
 | F1.4 | 指纹：框架/中间件/版本/组件（轻量识别；`favicon_mmh3` + `technologies[]` 落 `asset_fact`） | 输出到 surface，并按「**指纹三用**」接入（v1.13）：① 对照指纹（框架默认页 / 错误页 / WAF 页 / 软 404 模板）② 检查项 / 载荷 / nuclei 子集选择 ③ 新颖度（product / version）；指纹仅 E4 证据（candidate，不得单独 confirmed）；缺失降级走通用检查，不阻断 |
 | F1.5 | 与上一版 surface 求 diff → 变更面 | 供 W2 增量选择 |
+| F1.6 | **源码/文件夹输入源（P1，v1.14）**：本地源码目录/压缩包只读解析，提取路由、参数、OpenAPI、前端调用、配置/密钥线索 → surface + `hypotheses`（每条带 `source{file,line,snippet}`） | 文件夹可产出 surface/假设；confirmed 仍须动态 control/attack/truth + 复现闸；未给 URL / 未授权时不出 confirmed / not_vuln |
+| F1.7 | **人工浏览器会话与抓包导入（P1，v1.14）**：人工在内置/本机浏览器操作（DevTools/代理录制 HAR/JSONL）→ 按 scope 过滤 + 脱敏 → 导入为 surface 补充与证据候选（`capture_kind=human_capture`） | 导入项带来源/时间/角色；越界 host 拒绝并记录；Cookie/Token/PII 脱敏；只作证据候选，复验 + 重复一致才 confirmed |
 
-**约束**：LLM 只参与 F1.3（语义抽取），其余确定性实现。指纹不参与最终定性——可作对照与选择输入，E4 版本 / 配置特征匹配仅 candidate 需人工。
+**约束**：LLM 只参与 F1.3（语义抽取）与 F1.6（P1 语义抽取/假设提案，必须带 `source{file,line,snippet}`），其余确定性实现。指纹不参与最终定性——可作对照与选择输入，E4 版本 / 配置特征匹配仅 candidate 需人工。
 
 > **指纹三用（v1.13）**：响应模板指纹（`core/models.py` normalize + sha）用于软 404 / WAF / 动态页对照；资产指纹（F1.4）用于检查与载荷选择、对照与新颖度评分。无指纹不阻断（`redteam` 只给 URL + scope 也能跑），映射表（tech → 检查集 / nuclei 800 子集）先留接口、后置补全。
+
+**源码/文件夹输入源（F1.6，P1）口径**：
+
+- **输入**：本地源码目录/压缩包（`source_dir` / 可选 git commit、文件 hash）+ 可选 OpenAPI/URL；文件夹只读，不安装依赖、不执行目标代码、不联网上传源码。
+- **产出**：surface（endpoint/参数，每条带 `source{file,line,snippet}`，无 source 标 `inferred`）+ `hypotheses`（静态候选/待验证假设）；LLM 只可做语义抽取/假设提案，输出一律 `claimed / candidate`，无 `path:line` 的拒收。
+- **判定边界（铁律不变）**：静态线索只用于建面、选 probe、生成假设；**不得直接给 confirmed / not_vuln**。只有对 URL 执行动态 control / attack / truth 并过复现闸（§5.3 / §14.4）才能 confirmed；没有 URL/scope 时只能出"静态候选（未验证）"，报告里与正式 finding 分开。
+- **覆盖账本**：文件夹发现的接口计入 surface 覆盖分母；未动态验证的标 `skipped: static_only`，不得写成 `not_vuln`。
+- **安全**：不执行源码、不自动 `npm install` / `pip install`；大文件不进上下文；密钥只留 `path:line` 与指纹、不回显明文；P0 不实现、不落表（P1 实施时补 schema）。
+
+**人工浏览器会话与抓包导入（F1.7，P1）口径**：
+
+- **两条通道分开**：① Playwright/CDP 自动采集（已有 `runtime_harvest`：navigate / click / fill / evaluate / network_log / screenshot）与 ② 人工浏览器会话（人工在内置或本机浏览器操作，DevTools/代理录制导出 HAR/JSONL）。人工模式是"人操作、系统收包"，**不是桌面控制、不自动按 F12、不接管用户浏览器**。
+- **导入管线**：HAR/JSONL → 解析 → 按 `scope.allow_hosts` / `deny_paths` 过滤（越界请求拒绝并记账）→ 脱敏（Cookie / Authorization / Token / 手机号等）→ 入 run 作 surface 补充 + 证据候选（`capture_kind=human_capture`，带时间/角色/浏览器 UA）。
+- **判定边界**：人工捕获的请求/响应只是 `candidate` 证据；须经 probe 复验（重放走 preflight 执行器并过 G3 scope/档位）且同条件重复一致才 confirmed。仅"在 F12 里看到"不得直接 confirmed。
+- **写操作**：捕获到的 W/D 方法不自动重放；W 需显式开启 + 回滚声明，D 拒绝。
+- **安全**：导入文件本地处理；报告与导出沿用脱敏规则；用户可删除导入证据；人工会话不绕过 scope / 授权台账。
+
+> 以上 F1.6 / F1.7 均为 **P1**：不改变 P0 的 `base_url + scope` 输入与 M0–M4 里程碑/验收；P0 期间只补文档口径，不写代码、不扩表。
 
 ### 6.2 W2 验证
 
@@ -1316,6 +1343,17 @@ core/       Python：无状态 CLI，JSONL 输出
 - [ ] 指纹三用（对照 / 检查与载荷选择 / 新颖度）生效；E4 指纹不得单独 confirmed；指纹缺失降级走通用检查不阻断
 - [ ] artex 三条工程边界生效：黑名单解码后再匹配（仅 §4.2 红线）、审批快照不完整强制转人工、审批 / 仲裁旁路只读
 - [ ] 闸门动作三档（阻断 / 降级 / 仅记录）在每条闸门声明；行为轴 fail-closed、结论轴 fail-soft；读操作降级放行、写操作从严
+
+### 12.15 源码/文件夹输入与人工抓包（P1，v1.14 新增；P0 不验）
+
+- [ ] 源码/文件夹输入只读解析本地目录/压缩包，产出 endpoint/参数/假设，每条带 `source{file,line,snippet}`；无 source 标 `inferred`
+- [ ] 不执行目标代码（不安装依赖、不运行目标、不联网上传源码）；大文件不进 LLM 上下文；密钥只留位置/指纹、不回显明文
+- [ ] 静态候选只作 `hypotheses` / 候选：未动态验证前不得出现 `confirmed` / `not_vuln`；报告把"静态候选（未验证）"与正式 finding 分开
+- [ ] 文件夹发现但未动态验证的接口进覆盖账本标 `skipped: static_only`，不写成 `not_vuln`
+- [ ] 人工浏览器会话与抓包导入：HAR/JSONL 经 scope 过滤（越界 host 拒绝并记录）+ 脱敏（Cookie / Authorization / Token / PII）后入库；证据带 `capture_kind=human_capture`、时间、角色
+- [ ] 人工捕获只作证据候选：经 probe 复验（重放只走 preflight 执行器、过 G3）+ 同条件重复一致才可 `confirmed`；不得由人工/模型直接改三态
+- [ ] 捕获到的 W/D 请求不自动重放；W 显式开启 + 回滚声明，D 拒绝
+- [ ] 人工会话不是桌面控制 / 不接管 F12；Playwright 自动采集与人工捕获两条通道并存且互不替代
 
 ---
 
@@ -2744,3 +2782,4 @@ constraints:
 | v1.11 | 2026-12-14 | **口径修正**：§15.19 命令执行放宽为"宿主零 shell、容器内先宽后紧"（通用 bash + script_sandbox 进 P0、出口拦写、黑名单只拦 §4.2 红线，nuclei/ffuf 进 P0）；附录 A.5 nuclei 模板口径统一为 14,057 → 3,205 候选池 → 约 800 执行集；沙箱规格同步（§5 重写、§8.1 子 agent 会话隔离口径） |
 | v1.12 | 2026-12-15 | **吸收 dsh-pentester 格式**：§15.19 黑板格式（append-only 四类条目、Intent 单 owner CAS + DAG 防环 + 租约、Fact L0/L1/L2 分层 + 冲突暂停下游、Watchdog 预算熔断）；§5.10 未覆盖孤岛投影；§6.4 报告两态（DRAFT→正式）+ 多步 HTTP 证据链/证据截图；§14 G3 拦截规则试跑器 + 命中统计 + 审批上浮；前端参考素材落盘 `reference/dsh-pentester/` |
 | v1.13 | 2026-12-15 | **双轴闸门 + 先判后验 + 复现闸**：§14 重写为两道硬边界（越权五道闸收编入 PRD，挂 G3；可复现闸挂 judge 出口 / finding 跃迁 / G4 / 复盘；动作三档；术语统一）；§5.6 改"模型提案 → 固定验证闸 → 人工/critic → 出口复现闸"；§5.3 结论级重复复现 2–3 次硬规则；§15.21 critic 定位为报告前自动复检；新增 §15.25 复测会话（finding_retests 模式）与交接包（交给被测项目开发方 / Coding Agent）；§6.4 F4.8；§6.1 F1.4 指纹三用；§8 `retest` 扩列；§7 NFR 固化口径；§12.14 验收；G1 分档定稿（仅 scope / 授权缺失拒启动，账号 / OpenAPI 为可选增强，缺了降级 + skipped） |
+| v1.14 | 2026-12-16 | **补 P1 输入/协同口径（不扩 P0）**：§6.1 新增 F1.6 源码/文件夹输入源（本地只读解析 → surface + 假设，带 `source{file,line,snippet}`；confirmed 仍须动态 HTTP 证据 + 复现闸；未给 URL 不出 confirmed/not_vuln）与 F1.7 人工浏览器会话/抓包导入（HAR/JSONL → scope 过滤 + 脱敏 → evidence 候选 `capture_kind=human_capture`；经 probe 复验 + 复现一致才 confirmed；不接管 F12）；§4.3 明确 P0 输入仍只 `base_url + scope`；§12.15 加 P1 验收；P0 范围/表/里程碑不变 |
