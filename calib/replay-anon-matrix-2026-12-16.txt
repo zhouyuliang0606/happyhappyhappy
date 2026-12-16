@@ -1,0 +1,76 @@
+=== replay_anon_matrix (81 samples) ===
+records=81  baseline_bytes(mode)=103
+
+v1（4 类，我原来的规则）: 一致 53/81 = 65.4%
+
+v2（8 类，对齐你的二维体系）: 一致 57/81 = 70.4%
+
+=== v2 混淆（人工 → 规则）===
+   X   → X    28
+   A1  → A1   12
+[X] X   → C0   10
+   A0  → A0   7
+   C0  → C0   4
+   A2  → A2   3
+[X] C0  → A0   2
+[X] C0  → C2   2
+[X] C2  → A0   2
+[X] A0  → A1   2
+[X] C0  → A1   2
+   C2  → C2   1
+[X] A2  → A1   1
+[X] C0  → X    1
+[X] B1  → B0   1
+   B1  → B1   1
+[X] B1  → A1   1
+   B0  → B0   1
+
+=== v1 主要误差来源 ===
+  X   → C0   10
+  A2  → A1   4
+  A0  → A1   2
+  C0  → A1   2
+  B1  → A1   2
+  C0  → A0   1
+  C0  → ?    1
+  C2  → A0   1
+
+=== v2 剩余误差（前 6 条）===
+  bxg_anon/clearLoginBindStatus                  人工=C0  规则=A0   success:true 空操作（匿名可调，无副作用）
+  bxg_anon/qqLogin                               人工=C0  规则=A0   302 → graph.qq.com/oauth2.0/authorize（cl
+  bxg_anon/common/checkValidateCode              人工=C0  规则=C2   验证码校验；无失败计数/无锁定（vuln 4）
+  bxg_anon/common/sendSms                        人工=C2  规则=A0   ★匿名发短信：不校验图形码 + 无频控（5 连发全 success）
+  bxg_anon/courseResource/findPage               人工=X   规则=C0   「参数错误」，参数名未知
+  bxg_anon/home/teachImprove                     人工=A2  规则=A1   匿名 10 条教学改进资源（含 study_num 学习人数）
+
+=== anon_hard (81 samples) ===
+records=81  baseline: status=200 bytes=103 sha256=缺（降级判定）
+
+=== 第一层结果 ===
+硬判 45/81 = 55.6%  交下一层 36 (44.4%)
+硬判准确率: 34/45 = 75.6%
+
+=== 硬判分布（规则 → 人工对比）===
+   规则=X   人工=X    28
+XX 规则=C0  人工=X    10
+   规则=C0  人工=C0   4
+   规则=A0  人工=A0   2
+XX 规则=X   人工=C0   1
+
+=== 交给语义层的 36 条（前 12）===
+  bxg_anon/clearLoginBindStatus              人工=C0   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/qqLogin                           人工=C0   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/common/checkValidateCode          人工=C0   疑似 C2（频控/验证码类）: 验证码错误
+  bxg_anon/common/collegesList               人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/common/pointTree                  人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/common/sendSms                    人工=C2   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/common/sendValidateCode           人工=C2   疑似 C2（频控/验证码类）: 图形验证码错误
+  bxg_anon/common/subjectList                人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/course/categoryList               人工=A2   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/course/chapterAndPoints           人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/course/courseDetail               人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+  bxg_anon/course/getTeachDesignList         人工=A1   需语义判断（A1/A2 / B0/B1 / C0/C2）
+
+[WARN] 29 条 X 类判定是降级的（缺 body_sha256）。真实实现必须补 sha256，否则 bytes 相同的 C0 会被误判为 X。
+
+明细写入 engine/_anon_hard_out.json

@@ -2,10 +2,20 @@
 
 目的：量化"规则能不能复现人工判定" —— 这就是回归集要的一致率。
 零风险：不发包，只用历史响应样本。
+
+用法:
+    python engine/replay_anon_matrix.py [matrix.json]
 """
 import json, collections, sys
 
-P = r"D:\我的文档\deepseek-harness\default-workspace\runs\anon-matrix.json"
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+
+P = (
+    sys.argv[1]
+    if len(sys.argv) > 1
+    else r"D:\我的文档\deepseek-harness\default-workspace\runs\anon-matrix.json"
+)
 rows = json.load(open(P, encoding="utf-8"))
 
 # 基线：X 类（未部署）的典型字节数，取众数
@@ -91,7 +101,7 @@ print()
 print("=== v2 混淆（人工 → 规则）===")
 conf = collections.Counter((r.get("cls"), classify_v2(r)) for r in rows)
 for (want, got), n in sorted(conf.items(), key=lambda x: -x[1]):
-    mark = "  " if want == got else "❌"
+    mark = "  " if want == got else "[X]"
     print(f"{mark} {want:3s} → {got:3s}  {n}")
 
 print("\n=== v1 主要误差来源 ===")
