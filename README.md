@@ -433,6 +433,7 @@ runs/        运行产物
 | **[探针编译器与证据包契约](docs/探针编译器与证据包契约.md)** | ProbePlan / EvidencePack / 策略接口 / 证据落盘 |
 | **[API / DTO 与任务状态机](docs/API-DTO与任务状态机.md)** | Fastify 路由 / DTO / JSONL-SSE / run-probe 状态机 |
 | **[Web 页面与交互规格](docs/Web页面与交互规格.md)** | 旧版 P0 页面设计；当前原型已改为对话式 Agent 工作台 |
+| **[前端参考：执行图工作台](docs/前端参考-执行图工作台.md)** | 给 `packages/web` 的交互形态参考（借形态、不搬代码）；节点/事件以纵向 Demo PRD §5/§7 为准 |
 | **[执行沙箱与工具网关](docs/执行沙箱与工具网关规格.md)** | L1/L2/L3 隔离、SSRF、命令白名单、证据落盘 |
 | **[P0 实施计划](docs/P0实施计划.md)** | 7 条标准 / 22 API / 三页面 / sandbox 的里程碑与验收 |
 | **[Payload 资产](payloads/README.md)** | 10 个安全 family 的元数据；原文不进 LLM 上下文 |
