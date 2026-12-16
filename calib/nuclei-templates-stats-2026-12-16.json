@@ -1,0 +1,143 @@
+{
+  "root": "C:\\Users\\zhouy\\nuclei-templates",
+  "generated_at": "2026-12-16T18:14:48",
+  "total_yaml_files": 14520,
+  "parse_errors": 0,
+  "parse_error_samples": [],
+  "by_top_dir": {
+    "http": 12098,
+    "cloud": 663,
+    "file": 447,
+    "code": 306,
+    "network": 293,
+    "dast": 251,
+    "workflows": 207,
+    "javascript": 137,
+    "ssl": 39,
+    "dns": 31,
+    "headless": 26,
+    "profiles": 20,
+    "helpers": 1,
+    "websocket": 1
+  },
+  "http_subdirs": {
+    "cves": 4715,
+    "exposed-panels": 1591,
+    "technologies": 1178,
+    "osint": 1078,
+    "misconfiguration": 995,
+    "vulnerabilities": 967,
+    "exposures": 715,
+    "default-logins": 339,
+    "token-spray": 247,
+    "takeovers": 73,
+    "iot": 67,
+    "miscellaneous": 55,
+    "cnvd": 43,
+    "credential-stuffing": 14,
+    "fuzzing": 12,
+    "honeypot": 5,
+    "global-matchers": 3,
+    "javascript": 1
+  },
+  "dast_subdirs": {
+    "vulnerabilities": 239,
+    "cves": 8,
+    "ai": 4
+  },
+  "severity_all": {
+    "critical": 2157,
+    "high": 3174,
+    "medium": 2966,
+    "low": 521,
+    "info": 5414,
+    "unknown": 288
+  },
+  "excluded_tag_hits": {
+    "intrusive": 703,
+    "fuzz": 38,
+    "blind": 14,
+    "dos": 12,
+    "bruteforce": 1
+  },
+  "top_tags": {
+    "vuln": 7236,
+    "cve": 4929,
+    "discovery": 3894,
+    "vkev": 2234,
+    "wordpress": 1827,
+    "panel": 1646,
+    "wp-plugin": 1629,
+    "exposure": 1561,
+    "xss": 1462,
+    "tech": 1236,
+    "rce": 1147,
+    "osint": 1131,
+    "detect": 1101,
+    "misconfig": 1024,
+    "wp": 995,
+    "unauth": 990,
+    "lfi": 934,
+    "devops": 757,
+    "cve2026": 731,
+    "cloud": 721
+  },
+  "filters": {
+    "registry_dirs": {
+      "dirs": [
+        "http/misconfiguration",
+        "http/vulnerabilities",
+        "http/default-logins",
+        "http/exposed-panels",
+        "dast"
+      ],
+      "dirs_name": "工具注册表目录口径（含 exposed-panels + 全部 dast）",
+      "in_dirs": 4143,
+      "after_exclude_tags": 3995,
+      "after_exclude_tags_and_info": 2224,
+      "by_dir": {
+        "dast": 246,
+        "http/default-logins": 326,
+        "http/exposed-panels": 1589,
+        "http/misconfiguration": 961,
+        "http/vulnerabilities": 873
+      },
+      "severity_after_exclude_tags": {
+        "critical": 249,
+        "high": 1089,
+        "info": 1742,
+        "low": 303,
+        "medium": 583,
+        "unknown": 29
+      }
+    },
+    "internal_dirs": {
+      "dirs": [
+        "http/misconfiguration",
+        "http/vulnerabilities",
+        "http/exposures",
+        "http/default-logins",
+        "dast/vulnerabilities"
+      ],
+      "dirs_name": "docs/internal 目录口径（含 exposures + dast/vulnerabilities）",
+      "in_dirs": 3255,
+      "after_exclude_tags": 3104,
+      "after_exclude_tags_and_info": 2547,
+      "by_dir": {
+        "dast/vulnerabilities": 234,
+        "http/default-logins": 326,
+        "http/exposures": 710,
+        "http/misconfiguration": 961,
+        "http/vulnerabilities": 873
+      },
+      "severity_after_exclude_tags": {
+        "critical": 246,
+        "high": 1175,
+        "info": 520,
+        "low": 415,
+        "medium": 711,
+        "unknown": 37
+      }
+    }
+  }
+}
