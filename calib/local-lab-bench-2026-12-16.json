@@ -1,0 +1,400 @@
+{
+  "generated_at": "2026-12-16T18:13:56",
+  "date": "2026-12-16",
+  "repo_head": "903a667",
+  "python": "3.14.7",
+  "repeats": 3,
+  "runs_root": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356",
+  "lab": {
+    "script": "labs/vuln-site/server.py",
+    "port": 8000,
+    "url": "http://127.0.0.1:8000"
+  },
+  "vertical": {
+    "runs": [
+      {
+        "run_id": "vertical-1",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\vertical-1",
+        "exit_code": 0,
+        "duration_ms": 1447.8,
+        "verdict_counts": {
+          "confirmed": 2,
+          "inconclusive": 3,
+          "not_vuln": 3
+        },
+        "evidence_files": 17,
+        "event_count": 84,
+        "rules_count": 0
+      },
+      {
+        "run_id": "vertical-2",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\vertical-2",
+        "exit_code": 0,
+        "duration_ms": 1541.8,
+        "verdict_counts": {
+          "confirmed": 2,
+          "inconclusive": 3,
+          "not_vuln": 3
+        },
+        "evidence_files": 17,
+        "event_count": 84,
+        "rules_count": 0
+      },
+      {
+        "run_id": "vertical-3",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\vertical-3",
+        "exit_code": 0,
+        "duration_ms": 1461.0,
+        "verdict_counts": {
+          "confirmed": 2,
+          "inconclusive": 3,
+          "not_vuln": 3
+        },
+        "evidence_files": 17,
+        "event_count": 84,
+        "rules_count": 0
+      }
+    ],
+    "verdict_counts": {
+      "confirmed": 2,
+      "inconclusive": 3,
+      "not_vuln": 3
+    },
+    "deterministic": true,
+    "findings": [
+      {
+        "rule": "authz.anonymous.access@/api/admin",
+        "verdict": "confirmed",
+        "severity": "critical",
+        "evidence_id": "ev-anon-001-a",
+        "title": "接口 /api/admin 允许匿名读取业务数据"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/limited",
+        "verdict": "inconclusive",
+        "severity": "critical",
+        "evidence_id": "ev-anon-002-a",
+        "title": "接口 /api/limited 匿名访问检查"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/news?page=1",
+        "verdict": "inconclusive",
+        "severity": "critical",
+        "evidence_id": "ev-anon-003-a",
+        "title": "接口 /api/news?page=1 匿名访问检查"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/orders?userId=1",
+        "verdict": "confirmed",
+        "severity": "critical",
+        "evidence_id": "ev-anon-004-a",
+        "title": "接口 /api/orders?userId=1 允许匿名读取业务数据"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/products",
+        "verdict": "inconclusive",
+        "severity": "critical",
+        "evidence_id": "ev-anon-005-a",
+        "title": "接口 /api/products 匿名访问检查"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/public/config",
+        "verdict": "not_vuln",
+        "severity": "critical",
+        "evidence_id": "ev-anon-006-a",
+        "title": "接口 /api/public/config 匿名访问检查"
+      },
+      {
+        "rule": "authz.anonymous.access@/api/Users",
+        "verdict": "not_vuln",
+        "severity": "critical",
+        "evidence_id": "ev-anon-007-a",
+        "title": "接口 /api/Users 匿名访问检查"
+      },
+      {
+        "rule": "authz.anonymous.access@/rest/admin/application-configuration",
+        "verdict": "not_vuln",
+        "severity": "critical",
+        "evidence_id": "ev-anon-008-a",
+        "title": "接口 /rest/admin/application-configuration 匿名访问检查"
+      }
+    ],
+    "coverage": {
+      "summary": {
+        "total": 17,
+        "tested": 8,
+        "skipped": 9,
+        "missing": 0
+      },
+      "by_reason": {
+        "business_data": 2,
+        "waf_or_error": 1,
+        "ambiguous_json": 2,
+        "public_data": 1,
+        "auth_denied": 2,
+        "not_api_endpoint": 9
+      },
+      "items": [
+        {
+          "path": "/api/admin",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "business_data",
+          "verdict": "confirmed"
+        },
+        {
+          "path": "/api/limited",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "waf_or_error",
+          "verdict": "inconclusive"
+        },
+        {
+          "path": "/api/news?page=1",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "ambiguous_json",
+          "verdict": "inconclusive"
+        },
+        {
+          "path": "/api/orders?userId=1",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "business_data",
+          "verdict": "confirmed"
+        },
+        {
+          "path": "/api/products",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "ambiguous_json",
+          "verdict": "inconclusive"
+        },
+        {
+          "path": "/api/public/config",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "public_data",
+          "verdict": "not_vuln"
+        },
+        {
+          "path": "/api/Users",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "auth_denied",
+          "verdict": "not_vuln"
+        },
+        {
+          "path": "/rest/admin/application-configuration",
+          "method": "GET",
+          "source": "js",
+          "status": "tested",
+          "reason": "auth_denied",
+          "verdict": "not_vuln"
+        },
+        {
+          "path": "/search",
+          "method": "GET",
+          "source": "form",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/",
+          "method": "GET",
+          "source": "html",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/.env",
+          "method": "GET",
+          "source": "robots",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/.git/",
+          "method": "GET",
+          "source": "robots",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/about",
+          "method": "GET",
+          "source": "link",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/backup.zip",
+          "method": "GET",
+          "source": "sitemap",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/docs",
+          "method": "GET",
+          "source": "link",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/ftp",
+          "method": "GET",
+          "source": "link",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        },
+        {
+          "path": "/login",
+          "method": "GET",
+          "source": "link",
+          "status": "skipped",
+          "reason": "not_api_endpoint",
+          "verdict": null
+        }
+      ]
+    }
+  },
+  "rules": {
+    "runs": [
+      {
+        "run_id": "rules-1",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\rules-1",
+        "exit_code": 0,
+        "duration_ms": 1026.4,
+        "verdict_counts": {
+          "confirmed": 7,
+          "not_vuln": 2
+        },
+        "evidence_files": 10,
+        "event_count": 31,
+        "rules_count": 9
+      },
+      {
+        "run_id": "rules-2",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\rules-2",
+        "exit_code": 0,
+        "duration_ms": 1057.4,
+        "verdict_counts": {
+          "confirmed": 7,
+          "not_vuln": 2
+        },
+        "evidence_files": 10,
+        "event_count": 31,
+        "rules_count": 9
+      },
+      {
+        "run_id": "rules-3",
+        "run_dir": "D:\\自动挖漏洞项目\\runs\\local-bench-20261216-181356\\rules-3",
+        "exit_code": 0,
+        "duration_ms": 1094.3,
+        "verdict_counts": {
+          "confirmed": 7,
+          "not_vuln": 2
+        },
+        "evidence_files": 10,
+        "event_count": 31,
+        "rules_count": 9
+      }
+    ],
+    "verdict_counts": {
+      "confirmed": 7,
+      "not_vuln": 2
+    },
+    "deterministic": true,
+    "findings": [
+      {
+        "rule": "authz.anonymous.access",
+        "verdict": "confirmed",
+        "severity": "critical",
+        "evidence_id": "ev-001",
+        "title": "敏感接口允许匿名未授权访问"
+      },
+      {
+        "rule": "cors.wildcard.credentialed",
+        "verdict": "confirmed",
+        "severity": "high",
+        "evidence_id": "ev-002",
+        "title": "CORS 跨域配置过宽"
+      },
+      {
+        "rule": "exposure.backup",
+        "verdict": "confirmed",
+        "severity": "high",
+        "evidence_id": "ev-003",
+        "title": "敏感目录浏览或备份文件暴露"
+      },
+      {
+        "rule": "exposure.env",
+        "verdict": "confirmed",
+        "severity": "critical",
+        "evidence_id": "ev-004",
+        "title": "环境配置文件（.env）暴露"
+      },
+      {
+        "rule": "exposure.git",
+        "verdict": "confirmed",
+        "severity": "high",
+        "evidence_id": "ev-005",
+        "title": "源码管理目录（.git）暴露"
+      },
+      {
+        "rule": "hdr.missing.csp",
+        "verdict": "confirmed",
+        "severity": "low",
+        "evidence_id": "ev-006",
+        "title": "未配置内容安全策略（CSP）"
+      },
+      {
+        "rule": "hdr.missing.hsts",
+        "verdict": "not_vuln",
+        "severity": "medium",
+        "evidence_id": "ev-007",
+        "title": "未启用强制加密访问（HSTS）"
+      },
+      {
+        "rule": "secret.error.stacktrace",
+        "verdict": "confirmed",
+        "severity": "low",
+        "evidence_id": "ev-008",
+        "title": "错误页代码堆栈泄露"
+      },
+      {
+        "rule": "meta.negative.control",
+        "verdict": "not_vuln",
+        "severity": "low",
+        "evidence_id": "ev-009",
+        "title": "规则库自检（不存在路径负样本）"
+      }
+    ]
+  },
+  "checks": {
+    "vertical 重复判定一致": true,
+    "rules 重复判定一致": true,
+    "vertical 覆盖账本 total=17": true,
+    "vertical tested=8 / skipped=9 / missing=0": true,
+    "vertical 判定 2 confirmed / 3 inconclusive / 3 not_vuln": true,
+    "rules 9 条规则全执行": true,
+    "rules 判定 7 confirmed / 0 inconclusive / 2 not_vuln": true
+  },
+  "all_passed": true
+}
